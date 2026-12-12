@@ -15,6 +15,8 @@ class Element_ {
     this.classList = { add: (c) => { this.attrs.class = `${this.attrs.class || ""} ${c}`.trim(); } };
   }
   setAttribute(name, value) { this.attrs[name] = value; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  toggleAttribute(name, force) { if (force) this.attrs[name] = ""; else delete this.attrs[name]; }
   getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; this.renders = (this.renders || 0) + 1; }
@@ -241,9 +243,21 @@ assert.equal(
   "Defined Networking API unreachable — showing data from 5 minutes ago",
 );
 assert.ok(all(shadow).find((n) => n.tag === "ha-card").attrs.class.includes("stale-data"));
+// Rate-limited data says so; the banner is one persistent live region.
+current = { ...hostsOnly(host("s", "s")), stale: true, rate_limited: true, last_success: lastSuccess };
+await skew._refresh();
+const rateBanner = all(shadow).find((n) => n.attrs && n.attrs.class === "banner");
+assert.equal(rateBanner, banner, "the banner element is reused");
+assert.equal(
+  rateBanner.text,
+  "Rate-limited by the Defined Networking API — showing data from 5 minutes ago",
+);
+assert.ok(!("hidden" in rateBanner.attrs));
 current = { ...hostsOnly(host("s", "s")), stale: false, last_success: lastSuccess };
 await skew._refresh();
-assert.ok(!all(shadow).some((n) => n.attrs && n.attrs.class === "banner"));
+const quiet = all(shadow).find((n) => n.attrs && n.attrs.class === "banner");
+assert.equal(quiet, banner);
+assert.ok("hidden" in quiet.attrs, "banner hidden, not removed, when data is fresh");
 
 // --- Table: Action required and IP columns, sorting, search and quick filter ---
 const minutes = (m) => new Date(Date.now() + m * 60 * 1000).toISOString();
@@ -372,6 +386,99 @@ await flush();
 assert.deepEqual(rowIds(), ["v10", "v9", "blk", "v11", "v2"]);
 assert.equal(searchBox(), undefined);
 assert.equal(actionChip(), undefined);
+
+// --- Review fixes: in-place search, per-network sort, config, ages, focus ---
+current = hostsOnly(...tableHosts);
+const live = new Card();
+live.setConfig({ network_id: "n1", show_map: false });
+live.connectedCallback();
+live.hass = hass;
+await flush();
+const box = searchBox();
+const count = all(shadow).find((n) => n.attrs && n.attrs.class === "count");
+const rendersBefore = shadow.renders;
+
+// Typing updates only the rows and the count: same input, same count, no re-render.
+box.value = "beta";
+box.fire("input");
+assert.equal(shadow.renders, rendersBefore);
+assert.equal(searchBox(), box);
+assert.deepEqual(rowIds().sort(), ["v11", "v2"]);
+assert.equal(all(shadow).find((n) => n.attrs && n.attrs.class === "count"), count);
+assert.equal(count.text, "2 of 5 hosts");
+
+// Input during IME composition waits for compositionend.
+box.value = "gam";
+box.fire("input", { isComposing: true });
+assert.deepEqual(rowIds().sort(), ["v11", "v2"]);
+box.fire("compositionend");
+assert.deepEqual(rowIds(), ["blk"]);
+assert.equal(count.text, "1 of 5 hosts");
+
+// The count stays the same element across the minute refresh.
+await live._refresh();
+assert.equal(all(shadow).find((n) => n.attrs && n.attrs.class === "count"), count);
+assert.equal(searchBox().value, "gam");
+
+// Focus fallback: a focused row that is filtered out hands focus to the search box.
+searchBox().value = "";
+searchBox().fire("input");
+all(shadow).find((n) => n.tag === "tr" && n.attrs["data-host-id"] === "v10").focus();
+actionChip().fire("click"); // the click itself does not move focus in the stub
+assert.equal(shadow.activeElement.attrs["data-host-id"], "v10");
+current = hostsOnly(...tableHosts.map((h) => (h.id === "v10" ? { ...h, connected: true, update_available: false, last_seen: minutes(0) } : h)));
+await live._refresh();
+assert.ok(!rowIds().includes("v10"));
+assert.equal(shadow.activeElement, searchBox());
+
+// setConfig with the same sort keeps the chosen sort; a changed sort resets it.
+actionChip().fire("click");
+sortButton("version").fire("click");
+live.setConfig({ network_id: "n1", show_map: false });
+assert.equal(thFor("version").attrs["aria-sort"], "ascending");
+live.setConfig({ network_id: "n1", show_map: false, sort: "ip" });
+assert.equal(thFor("ip").attrs["aria-sort"], "ascending");
+assert.equal(thFor("version").attrs["aria-sort"], "none");
+
+// Sort state is per network.
+current = {
+  ...topology,
+  hosts: [host("p", "p-one"), host("q", "q-one", { network_id: "n2" })],
+};
+const both = new Card();
+both.setConfig({ show_map: false });
+both.connectedCallback();
+both.hass = hass;
+await flush();
+const sectionsOf = () => all(shadow).filter((n) => n.tag === "section");
+const thIn = (section, key) =>
+  [...section.walk()].find((n) => n.tag === "th" && n.children[0].attrs["data-sort"] === key);
+const btnIn = (section, key) =>
+  [...section.walk()].find((n) => n.tag === "button" && n.attrs["data-sort"] === key);
+btnIn(sectionsOf()[0], "host").fire("click");
+assert.equal(thIn(sectionsOf()[0], "host").attrs["aria-sort"], "ascending");
+assert.equal(thIn(sectionsOf()[1], "host").attrs["aria-sort"], "none");
+assert.equal(thIn(sectionsOf()[1], "action").attrs["aria-sort"], "descending");
+
+// Offline ages: absolute difference, rounded at the unit boundaries.
+const hours = (h) => minutes(h * 60);
+current = hostsOnly(
+  host("m", "m", { connected: false, last_seen: minutes(-59.6) }),
+  host("h48", "h48", { connected: false, last_seen: hours(-47.6) }),
+  host("d2", "d2", { connected: false, last_seen: hours(-49) }),
+  host("fut", "fut", { connected: false, last_seen: minutes(30) }),
+  host("bn", "bn", { connected: false, last_seen: null, is_blocked: true }),
+);
+const ages = new Card();
+ages.setConfig({ network_id: "n1", show_map: false });
+ages.connectedCallback();
+ages.hass = hass;
+await flush();
+assert.equal(cellOf("m", "action").text, "Offline 1 h");
+assert.equal(cellOf("h48", "action").text, "Offline 48 h");
+assert.equal(cellOf("d2", "action").text, "Offline 2 d");
+assert.equal(cellOf("fut", "action").text, "Offline 30 min");
+assert.equal(cellOf("bn", "action").text, "Blocked · Never enrolled");
 
 // attention_only defaults to Last connected, oldest first, and has the IP column.
 current = hostsOnly(

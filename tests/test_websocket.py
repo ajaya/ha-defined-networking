@@ -25,6 +25,7 @@ async def test_topology_payload(
     result = msg["result"]
     assert result["generated_at"] == "2026-12-12T20:30:00+00:00"
     assert result["stale"] is False
+    assert result["rate_limited"] is False
     assert result["last_success"] == "2026-12-12T20:30:00+00:00"
 
     registry = dr.async_get(hass)
@@ -202,6 +203,7 @@ async def test_topology_stale_after_failed_refresh(
 
     assert msg["success"], msg
     assert msg["result"]["stale"] is True
+    assert msg["result"]["rate_limited"] is False
     assert msg["result"]["last_success"] == "2026-12-12T20:30:00+00:00"
     assert len(msg["result"]["hosts"]) == 7
 
@@ -226,4 +228,5 @@ async def test_topology_stale_while_rate_limited(
     assert msg["success"], msg
     assert coordinator.last_update_success is True
     assert msg["result"]["stale"] is True
+    assert msg["result"]["rate_limited"] is True
     assert msg["result"]["last_success"] == "2026-12-12T20:30:00+00:00"

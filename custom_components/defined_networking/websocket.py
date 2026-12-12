@@ -78,9 +78,11 @@ def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
     networks: dict[str, dict[str, Any]] = {}
     hosts: dict[str, dict[str, Any]] = {}
     stale = False
+    rate_limited = False
     successes: list[datetime] = []
     for entry in entries:
         coordinator = entry.runtime_data.coordinator
+        rate_limited = rate_limited or coordinator.rate_limited
         stale = stale or not coordinator.last_update_success or coordinator.rate_limited
         if coordinator.last_success is not None:
             successes.append(coordinator.last_success)
@@ -123,5 +125,6 @@ def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
         # is older data;
         # last_success is the oldest of the entries' last successful refreshes.
         "stale": stale,
+        "rate_limited": rate_limited,
         "last_success": min(successes).isoformat() if successes else None,
     }

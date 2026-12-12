@@ -33,6 +33,7 @@ async def async_get_config_entry_diagnostics(
         "options": dict(entry.options),
         "organization_id_hash": org_hash,
         "update_interval_seconds": coordinator.update_interval.total_seconds(),
+        "poll_interval_seconds": coordinator.poll_interval.total_seconds(),
         "rate_limited": coordinator.rate_limited,
         "hosts_per_network": dict(
             Counter(host.network_id for host in snapshot.hosts.values())

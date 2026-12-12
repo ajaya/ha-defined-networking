@@ -37,6 +37,7 @@ async def test_diagnostics_redacted(
     assert len(result["organization_id_hash"]) == 12
     assert 54 <= result["update_interval_seconds"] <= 66
     assert result["rate_limited"] is False
+    assert result["poll_interval_seconds"] == 60
     hosts = result["snapshot"]["hosts"]
     assert hosts["host-alpha-a"]["name"] == "**REDACTED**"
     assert hosts["host-alpha-a"]["ip_addresses"] == "**REDACTED**"

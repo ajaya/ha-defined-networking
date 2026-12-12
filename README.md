@@ -77,7 +77,9 @@ Network entities:
 
 Data refreshes about every minute (two API requests per refresh). If the API rate-limits the integration, it
 keeps showing the last data, the card flags it as stale, and polling slows down (doubling, or as long as the API
-asks, up to 15 minutes). After three good refreshes in a row it speeds up again.
+asks, up to 15 minutes, never before the API's Retry-After). After three good refreshes in a row it speeds up
+again. While it is backing off, a manual refresh keeps the current data instead of asking the API early. A host's
+"connected" state is judged at the time its data was fetched, so kept data does not turn hosts offline.
 
 ### What "connected" means
 
@@ -141,7 +143,8 @@ hosts that need action. The sort, the search and the filter stay in place when t
 
 The card reads its data through an admin-only websocket command, which includes every host's overlay IP addresses,
 so the card shows the map and table to Home Assistant administrators only. If the Defined API cannot be reached, the card keeps the last data, greys the statuses and
-shows "Defined Networking API unreachable — showing data from …" with the age of that data. When host names
+shows "Defined Networking API unreachable — showing data from …" with the age of that data ("Rate-limited by the
+Defined Networking API — …" when the API is rate-limiting the integration). When host names
 around the ring would overlap (in practice from about 19 hosts), the map leaves out its labels; hover a node or use
 the table for names.
 

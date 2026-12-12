@@ -32,6 +32,8 @@ _LOGGER = logging.getLogger(__name__)
 MAX_INTERVAL = timedelta(minutes=15)
 RECOVERY_SUCCESSES = 3
 JITTER = 0.1
+# A scheduled refresh can fire a moment before the planned time; it still counts.
+SCHEDULE_GRACE = timedelta(seconds=5)
 
 
 class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
@@ -61,13 +63,25 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
         self.rate_limited = False
         self._successes = 0
         self._random = random.Random()
+        # The last Retry-After (capped), a floor for the jittered interval, and the
+        # earliest time the API may be asked again while backing off.
+        self._retry_floor: timedelta | None = None
+        self._next_allowed: datetime | None = None
 
     async def _async_update_data(self) -> Snapshot:
         """Fetch a fresh snapshot, mapping API errors to coordinator errors.
 
         A rate limit backs off and, once there is data, keeps the last snapshot
-        (flagged by rate_limited) instead of failing the refresh.
+        (flagged by rate_limited) instead of failing the refresh. While backing
+        off, a refresh asked for before the next allowed time (manual or
+        requested) keeps the current data without calling the API.
         """
+        if (
+            self.data is not None
+            and self._next_allowed is not None
+            and dt_util.utcnow() < self._next_allowed - SCHEDULE_GRACE
+        ):
+            return self.data
         try:
             return await self._fetch()
         except DefinedAuthError as err:
@@ -84,9 +98,18 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
             self._successes = 0
             raise UpdateFailed(str(err)) from err
         finally:
-            self.update_interval = self.poll_interval * self._random.uniform(
-                1 - JITTER, 1 + JITTER
-            )
+            self._schedule()
+
+    def _schedule(self) -> None:
+        """Set the next interval: jittered, within 60 s to 15 min, after Retry-After."""
+        interval = self.poll_interval * self._random.uniform(1 - JITTER, 1 + JITTER)
+        if self._retry_floor is not None:
+            interval = max(interval, self._retry_floor)
+        self.update_interval = min(max(interval, SCAN_INTERVAL), MAX_INTERVAL)
+        backing_off = self.poll_interval > SCAN_INTERVAL or self._retry_floor
+        self._next_allowed = (
+            dt_util.utcnow() + self.update_interval if backing_off else None
+        )
 
     async def _fetch(self) -> Snapshot:
         """Read networks and hosts, and the organization if not known yet."""
@@ -99,6 +122,7 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
         )
         self.last_success = dt_util.utcnow()
         self.rate_limited = False
+        self._retry_floor = None
         self._successes += 1
         if self._successes >= RECOVERY_SUCCESSES and self.poll_interval > SCAN_INTERVAL:
             self.poll_interval = max(SCAN_INTERVAL, self.poll_interval / 2)
@@ -108,6 +132,11 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
     def _back_off(self, retry_after: float | None) -> None:
         """Lengthen poll_interval after a rate limit and log the new interval."""
         self._successes = 0
+        self._retry_floor = (
+            min(timedelta(seconds=retry_after), MAX_INTERVAL)
+            if retry_after is not None
+            else None
+        )
         wanted = max(self.poll_interval * 2, timedelta(seconds=retry_after or 0))
         self.poll_interval = min(max(wanted, SCAN_INTERVAL), MAX_INTERVAL)
         _LOGGER.warning(
@@ -127,11 +156,14 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
     def is_connected(self, host: Host) -> bool:
         """Return whether a host is unblocked and checked in within stale_minutes.
 
-        A lastSeenAt ahead of now (clock skew) is tolerated within the same window.
+        The check-in is judged against when the data was fetched, so data kept
+        while rate-limited does not age hosts into offline. A lastSeenAt ahead of
+        that time (clock skew) is tolerated within the same window.
         """
         if host.is_blocked or host.last_seen is None:
             return False
-        return abs(dt_util.utcnow() - host.last_seen) <= self.stale_after
+        reference = self.last_success or dt_util.utcnow()
+        return abs(reference - host.last_seen) <= self.stale_after
 
     def _selected_network_ids(self) -> set[str] | None:
         """Return the selected networks that still exist, or None for all.
