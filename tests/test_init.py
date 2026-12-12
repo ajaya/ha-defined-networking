@@ -78,7 +78,7 @@ def test_constants() -> None:
     """const.py exposes the names and defaults later modules use."""
     from custom_components.defined_networking import PLATFORMS, const
 
-    assert PLATFORMS == []
+    assert PLATFORMS == ["binary_sensor", "sensor"]
     assert const.DOMAIN == "defined_networking"
     assert const.API_BASE == "https://api.defined.net"
     assert const.SCAN_INTERVAL.total_seconds() == 60

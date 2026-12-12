@@ -1,3 +1,44 @@
 {
-  "entity": {}
+  "entity": {
+    "binary_sensor": {
+      "connected": {
+        "default": "mdi:lan-disconnect",
+        "state": {
+          "on": "mdi:lan-connect"
+        }
+      },
+      "update_available": {
+        "default": "mdi:package-check",
+        "state": {
+          "on": "mdi:package-up"
+        }
+      },
+      "blocked": {
+        "default": "mdi:shield-check",
+        "state": {
+          "on": "mdi:shield-off"
+        }
+      }
+    },
+    "sensor": {
+      "last_connected": {
+        "default": "mdi:clock-check-outline"
+      },
+      "client_version": {
+        "default": "mdi:tag-outline"
+      },
+      "ip_address": {
+        "default": "mdi:ip-network-outline"
+      },
+      "hosts_total": {
+        "default": "mdi:server-network"
+      },
+      "hosts_connected": {
+        "default": "mdi:lan-connect"
+      },
+      "updates_available": {
+        "default": "mdi:package-up"
+      }
+    }
+  }
 }

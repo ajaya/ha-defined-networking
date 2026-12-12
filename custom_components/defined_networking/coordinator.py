@@ -19,7 +19,7 @@ from .const import (
     DOMAIN,
     SCAN_INTERVAL,
 )
-from .models import Host, Snapshot
+from .models import Host, Network, Snapshot
 
 if TYPE_CHECKING:
     from . import DefinedConfigEntry
@@ -74,9 +74,29 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
             return False
         return dt_util.utcnow() - host.last_seen <= self.stale_after
 
+    def _selected_network_ids(self) -> set[str]:
+        """Return the selected networks that still exist (empty means all)."""
+        return {
+            network_id
+            for network_id in self.config_entry.options.get(CONF_NETWORKS) or ()
+            if network_id in self.data.networks
+        }
+
+    def visible_networks(self) -> list[Network]:
+        """Return the selected networks, or all if none selected.
+
+        A selection none of whose networks exists any more also means all.
+        """
+        selected = self._selected_network_ids()
+        return [
+            network
+            for network in self.data.networks.values()
+            if not selected or network.id in selected
+        ]
+
     def visible_hosts(self) -> list[Host]:
-        """Return the hosts in the selected networks (all if none selected)."""
-        selected = set(self.config_entry.options.get(CONF_NETWORKS) or ())
+        """Return the hosts in the visible networks."""
+        selected = self._selected_network_ids()
         return [
             host
             for host in self.data.hosts.values()

@@ -216,3 +216,32 @@ async def test_visible_hosts_filtered_by_networks(
         "host-old",
         "host-blocked",
     }
+
+
+@pytest.mark.usefixtures("api")
+async def test_visible_hosts_fallback_when_selected_networks_gone(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """If no selected network exists any more, every host is visible again."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_STALE_MINUTES: 5, CONF_NETWORKS: ["net-gone"]}
+    )
+    coordinator = await _setup(hass, config_entry)
+
+    assert len(coordinator.visible_hosts()) == 7
+    assert {n.id for n in coordinator.visible_networks()} == {"net-a", "net-b"}
+
+
+@pytest.mark.usefixtures("api")
+async def test_visible_networks_ignores_missing_selection(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """A selection mixing a gone and a live network keeps only the live one."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={CONF_STALE_MINUTES: 5, CONF_NETWORKS: ["net-gone", "net-b"]},
+    )
+    coordinator = await _setup(hass, config_entry)
+
+    assert {n.id for n in coordinator.visible_networks()} == {"net-b"}
+    assert {h.network_id for h in coordinator.visible_hosts()} == {"net-b"}

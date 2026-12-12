@@ -55,5 +55,38 @@
         }
       }
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": {
+        "name": "Connected"
+      },
+      "update_available": {
+        "name": "Update available"
+      },
+      "blocked": {
+        "name": "Blocked"
+      }
+    },
+    "sensor": {
+      "last_connected": {
+        "name": "Last connected"
+      },
+      "client_version": {
+        "name": "Client version"
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
+      "hosts_total": {
+        "name": "Hosts"
+      },
+      "hosts_connected": {
+        "name": "Hosts connected"
+      },
+      "updates_available": {
+        "name": "Updates available"
+      }
+    }
   }
 }

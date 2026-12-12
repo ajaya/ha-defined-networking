@@ -104,3 +104,24 @@ def frozen_now(freezer):
     """Freeze time at the instant the host fixtures were captured."""
     freezer.move_to("2026-12-12T20:30:00Z")
     return freezer
+
+
+async def setup_entry(hass, entry):
+    """Set up a config entry and wait for its platforms."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    return entry.runtime_data.coordinator
+
+
+def entity_id_for(hass, platform: str, unique_id: str) -> str:
+    """Return the entity_id registered for a unique_id of this integration."""
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.defined_networking.const import DOMAIN
+
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
+    assert entity_id is not None, unique_id
+    return entity_id
