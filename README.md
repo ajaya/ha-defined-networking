@@ -6,6 +6,8 @@ A read-only Home Assistant integration for [Defined Networking](https://www.defi
 shows every host in your organization: whether it is connected, when it last connected, its client version and
 whether an update is available. It also adds a network-map card and a ready-made dashboard.
 
+Requires Home Assistant 2026.3 or later.
+
 ## Installation
 
 ### HACS (custom repository)
@@ -30,7 +32,6 @@ In [admin.defined.net](https://admin.defined.net) go to **Settings → API keys*
 these read-only scopes:
 
 - `hosts:list`
-- `hosts:read`
 - `networks:list`
 
 Add one config entry per Defined organization. If a key is revoked, Home Assistant asks you to re-authenticate;
@@ -44,6 +45,10 @@ Add one config entry per Defined organization. If a key is revoked, Home Assista
 |---|---|---|
 | Stale after (minutes) | 5 (2–60) | A host is connected if it checked in within this many minutes. |
 | Networks | all | Only show hosts in these networks. Empty means every network. |
+
+Deselecting a network removes its devices and their entities from Home Assistant, along with any custom names or
+areas you gave them; selecting it again adds them back fresh. If none of the selected networks exists any more,
+nothing is shown and a warning is logged until you choose networks again.
 
 ## Devices and entities
 
@@ -112,10 +117,17 @@ show_table: false
 | `network_id` | — | Network ID to show (wins over `network`). |
 | `show_map` | `true` | Draw the map (lighthouses in the middle, hosts around them). |
 | `show_table` | `true` | List hosts with connected, last connected and version. |
+| `attention_only` | `false` | List only hosts that are not connected or have a client update (no map). |
+
+The card reads its data through an admin-only websocket command, so it shows the map and table to Home Assistant
+administrators only. If the Defined API cannot be reached, the card keeps the last data, greys the statuses and
+shows "Defined Networking API unreachable — showing data from …" with the age of that data. Networks with more
+than 20 hosts around the ring leave out the map labels; hover a node or use the table for names.
 
 ## Dashboard
 
-The integration also provides a dashboard: an overview of every network plus one view per network.
+The integration also provides a dashboard: an overview of every network plus one view per network, each with a
+live "Needs attention" list (`attention_only` card) and the full host table.
 
 - Home Assistant 2026.5 or later: **Settings → Dashboards → Add dashboard → Community dashboards → Defined
   Networking**.
@@ -130,12 +142,14 @@ The integration also provides a dashboard: an overview of every network plus one
 
 - The integration only sends `GET` requests to `https://api.defined.net`. It never changes anything in Defined.
 - The API key is stored in the config entry in Home Assistant's `.storage`, like other integrations' keys.
-- Diagnostics redact the key, host and network names, IP addresses and the organization.
+- Diagnostics redact the key, host and network names, IP addresses, network CIDRs and the organization (its ID
+  is replaced by a short hash).
 
 ## Troubleshooting
 
 - **"Invalid authentication" when adding:** check the key and its scopes, and that it has not expired.
-- **Hosts show disconnected but work:** raise *Stale after*; the client checks in about once a minute.
+- **Hosts show disconnected but work:** raise *Stale after*; the client checks in regularly (about every
+  minute in our observation).
 - **"Custom element doesn't exist: defined-networking-card":** reload the browser (clear the cache on mobile
   apps). In YAML mode, add the resource above.
 - **Logs:** add to `configuration.yaml`:

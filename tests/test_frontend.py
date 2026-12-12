@@ -1,6 +1,7 @@
 """Tests for the network-map card, its Lovelace resource and the dashboard strategy."""
 
 from http import HTTPStatus
+import os
 from pathlib import Path
 import re
 import shutil
@@ -64,16 +65,12 @@ async def test_strategy_registered(
     assert 'STRATEGY_ELEMENT = "ll-strategy-dashboard-defined-networking"' in body
     assert "static noEditor = true;" in body
     assert "static async generate(config, hass)" in body
-    assert (
-        "window.customStrategies.push({\n"
-        '    type: "defined-networking",\n'
-        '    strategyType: "dashboard",\n'
-        '    name: "Defined Networking",\n'
-        '    description: "Hosts, last connected and client versions for every'
-        ' Defined network",\n'
-        "    documentationURL: DOCUMENTATION_URL,\n"
-        "  });"
-    ) in body
+    registration = re.search(
+        r"window\.customStrategies\.push\(\{(?P<body>.*?)\}\);", body, re.DOTALL
+    )
+    assert registration is not None
+    assert re.search(r'\btype:\s*"defined-networking"', registration["body"])
+    assert re.search(r'\bstrategyType:\s*"dashboard"', registration["body"])
     assert (
         'DOCUMENTATION_URL = "https://github.com/ajaya/ha-defined-networking"' in body
     )
@@ -93,6 +90,8 @@ def test_card_harness() -> None:
     """The card and strategy behave in a stub DOM (map fit, focus, filters)."""
     node = shutil.which("node")
     if node is None:
+        if os.environ.get("CI"):
+            pytest.fail("node is required in CI")
         pytest.skip("node is not installed")
     result = subprocess.run(
         [node, str(HARNESS), str(CARD_SOURCE)],

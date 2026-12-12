@@ -28,4 +28,6 @@ jobs:
         with:
           node-version: "22"
       - name: Pytest
-        run: pytest --cov --cov-report=term-missing
+        run: >-
+          pytest -W error --cov=custom_components.defined_networking
+          --cov-report=term-missing --cov-fail-under=90

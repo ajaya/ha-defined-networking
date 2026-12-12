@@ -30,12 +30,20 @@ def draw_mark(draw: ImageDraw.ImageDraw, cx: float, cy: float, size: float) -> N
         draw.ellipse((x - node_r, y - node_r, x + node_r, y + node_r), fill=WHITE)
 
 
-def render(width: int, height: int, path: Path) -> None:
-    """Render the mark centred in a transparent width x height image."""
+def render(width: int, height: int, path: Path, trim: bool = False) -> None:
+    """Render the mark centred in a transparent width x height image.
+
+    trim crops the image to the mark, as Home Assistant's brand rules ask of logos.
+    """
     big = Image.new("RGBA", (width * SUPERSAMPLE, height * SUPERSAMPLE), (0, 0, 0, 0))
-    size = min(big.size) * 0.94
+    size = min(big.size) * (1.0 if trim else 0.94)
     draw_mark(ImageDraw.Draw(big), big.width / 2, big.height / 2, size)
-    big.resize((width, height), Image.Resampling.LANCZOS).save(path, optimize=True)
+    image = big.resize((width, height), Image.Resampling.LANCZOS)
+    if trim:
+        # Ignore the faint resampling fringe when finding the edges of the mark.
+        alpha = image.getchannel("A").point(lambda a: 255 if a > 8 else 0)
+        image = image.crop(alpha.getbbox())
+    image.save(path, optimize=True)
 
 
 def main() -> None:
@@ -43,8 +51,9 @@ def main() -> None:
     BRAND.mkdir(parents=True, exist_ok=True)
     render(256, 256, BRAND / "icon.png")
     render(512, 512, BRAND / "icon@2x.png")
-    render(256, 128, BRAND / "logo.png")
-    render(512, 256, BRAND / "logo@2x.png")
+    # The logo is the bare mark, trimmed: no wordmark, no empty sides.
+    render(256, 128, BRAND / "logo.png", trim=True)
+    render(512, 256, BRAND / "logo@2x.png", trim=True)
 
 
 if __name__ == "__main__":
