@@ -75,7 +75,20 @@ flowchart LR
 
 ## Install
 
-### With HACS
+### Home Assistant 2026.11 or later: Marketplace
+
+HACS is built into Home Assistant as **Marketplace** from 2026.11. Don't install HACS separately: Home Assistant
+removes a separate copy at startup.
+
+1. Go to **Settings → Marketplace** (or open `/marketplace` on your Home Assistant).
+2. Click **Add from link** at the top right.
+3. Paste `https://github.com/ajaya/ha-defined-networking` and click **Add**.
+4. Open **Defined Networking** in the list, click **Install**, then **Install** again to confirm.
+5. Click **Restart Home Assistant**.
+
+Updates then appear in **Settings → Updates**.
+
+### Home Assistant 2026.3 to 2026.10: HACS
 
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ajaya&repository=ha-defined-networking&category=integration)
 
@@ -258,7 +271,7 @@ logger:
 ## Removal
 
 1. Go to **Settings → Devices & services → Defined Networking**, open ⋮ and choose **Delete** for each entry.
-2. Remove the integration in HACS, or delete `custom_components/defined_networking`. Restart.
+2. Remove it in Marketplace (or HACS), or delete `custom_components/defined_networking`. Restart.
 3. Optional: remove the `/defined_networking/defined-networking-card.js` resource under
    **Settings → Dashboards → ⋮ → Resources**.
 4. Delete the API key in admin.defined.net.
