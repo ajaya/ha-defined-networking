@@ -20,6 +20,18 @@ node --check custom_components/defined_networking/frontend/defined-networking-ca
 node tests/js/card_harness.mjs custom_components/defined_networking/frontend/defined-networking-card.js
 ```
 
+## Screenshots
+
+The README images in `docs/images/` are rendered from `docs/demo/demo.html`, which loads the real card with a
+mock Home Assistant and made-up data. Never use real host names, IP addresses or organization names.
+
+1. Install Google Chrome, plus `pngquant` and `oxipng` (`brew install pngquant oxipng`).
+2. Run `docs/demo/render.sh`. Set `CHROME=/path/to/chrome` if Chrome is not in the macOS default place.
+3. Open every PNG and check that nothing is clipped. Keep each under about 250 KB.
+
+To preview a view, open `docs/demo/demo.html?view=network` in a browser (also `overview`, `attention`, `table`
+or `map`, plus `&theme=dark`, `&stale=rate` or `&network=net-lab`).
+
 ## Conventions
 
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`,
