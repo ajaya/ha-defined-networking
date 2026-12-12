@@ -13,13 +13,5 @@ DEFAULT_STALE_MINUTES: Final = 5
 MIN_STALE_MINUTES: Final = 2
 MAX_STALE_MINUTES: Final = 60
 
-CONF_PROBE: Final = "probe"
-DEFAULT_PROBE: Final = True
-
-CONF_PROBE_INTERVAL: Final = "probe_interval"
-DEFAULT_PROBE_INTERVAL: Final = 60
-MIN_PROBE_INTERVAL: Final = 15
-MAX_PROBE_INTERVAL: Final = 600
-
 # List of network ids to include; an empty list means all networks.
 CONF_NETWORKS: Final = "networks"

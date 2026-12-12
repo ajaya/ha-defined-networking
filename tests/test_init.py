@@ -87,10 +87,6 @@ def test_constants() -> None:
         5,
     )
     assert (const.MIN_STALE_MINUTES, const.MAX_STALE_MINUTES) == (2, 60)
-    assert (const.CONF_PROBE, const.DEFAULT_PROBE) == ("probe", True)
-    assert (const.CONF_PROBE_INTERVAL, const.DEFAULT_PROBE_INTERVAL) == (
-        "probe_interval",
-        60,
-    )
-    assert (const.MIN_PROBE_INTERVAL, const.MAX_PROBE_INTERVAL) == (15, 600)
     assert const.CONF_NETWORKS == "networks"
+    assert not hasattr(const, "CONF_PROBE")
+    assert not hasattr(const, "CONF_PROBE_INTERVAL")
