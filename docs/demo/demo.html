@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<!--
+  Demo page for the README screenshots. It loads the real network-map card with a
+  mock Home Assistant object and SYNTHETIC data only (made-up names, CGNAT and
+  documentation IP ranges). See render.sh.
+
+  Query parameters:
+    view=network|overview|attention|map|table   what to show (default network)
+    network=net-home|net-office|net-lab        the network of a single card
+    theme=light|dark                  Home Assistant default theme colours
+    stale=rate|down                   show the rate-limited or unreachable banner
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Defined Networking card demo</title>
+<style>
+  :root {
+    --ha-font-family-body: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --primary-color: #03a9f4;
+    --text-primary-color: #ffffff;
+    --primary-background-color: #fafafa;
+    --secondary-background-color: #e5e5e5;
+    --card-background-color: #ffffff;
+    --primary-text-color: #212121;
+    --secondary-text-color: #727272;
+    --disabled-color: #bdbdbd;
+    --divider-color: rgba(0, 0, 0, 0.12);
+    --success-color: #43a047;
+    --warning-color: #ffa600;
+    --error-color: #db4437;
+  }
+  :root.dark {
+    --primary-background-color: #111111;
+    --secondary-background-color: #282828;
+    --card-background-color: #1c1c1c;
+    --primary-text-color: #e1e1e1;
+    --secondary-text-color: #9b9b9b;
+    --disabled-color: #6f6f6f;
+    --divider-color: rgba(225, 225, 225, 0.12);
+  }
+  html, body { margin: 0; background: var(--primary-background-color); }
+  body { font-family: var(--ha-font-family-body); color: var(--primary-text-color); padding: 24px; }
+  .view-title { font-size: 22px; font-weight: 400; margin: 0 0 16px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
+  .heading { font-size: 18px; font-weight: 500; margin: 4px 4px 8px; display: flex; gap: 12px; align-items: baseline; }
+  .badge { font-size: 13px; font-weight: 400; color: var(--secondary-text-color); }
+  .single { max-width: 1040px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+  // A stand-in for Home Assistant's ha-card: a rounded card surface.
+  customElements.define("ha-card", class extends HTMLElement {
+    constructor() {
+      super();
+      const style = document.createElement("style");
+      style.textContent = ":host { display: block; background: var(--card-background-color);" +
+        " border-radius: 12px; border: 1px solid var(--divider-color);" +
+        " box-shadow: 0 1px 2px rgba(0,0,0,0.06); color: var(--primary-text-color); }";
+      this.attachShadow({ mode: "open" }).append(style, document.createElement("slot"));
+    }
+  });
+
+  const params = new URLSearchParams(location.search);
+  if (params.get("theme") === "dark") document.documentElement.classList.add("dark");
+
+  // ---- Synthetic data ---------------------------------------------------------
+  const now = Date.now();
+  const ago = (minutes) => new Date(now - minutes * 60 * 1000).toISOString();
+  const networks = [
+    { id: "net-home", name: "Home", cidrs: ["100.64.10.0/24"], device_id: "dev-home" },
+    { id: "net-office", name: "Office", cidrs: ["100.64.20.0/24"], device_id: "dev-office" },
+    { id: "net-lab", name: "Lab", cidrs: ["100.64.30.0/24"], device_id: "dev-lab" },
+  ];
+  let serial = 0;
+  function host(network, octet, name, extra = {}) {
+    serial += 1;
+    const base = network.cidrs[0].split(".").slice(0, 3).join(".");
+    const seen = "seen" in extra ? extra.seen : (serial % 3) * 0.4;
+    const state = extra.state || "ok";
+    return {
+      id: `host-${serial}`,
+      name,
+      network_id: network.id,
+      ip_addresses: [`${base}.${octet}`, ...(extra.v6 ? [`2001:db8:${network.id.length}::${octet.toString(16)}`] : [])],
+      is_lighthouse: Boolean(extra.lighthouse),
+      is_relay: Boolean(extra.relay),
+      is_blocked: state === "blocked",
+      connected: state === "ok",
+      last_seen: state === "never" ? null : ago(seen),
+      version: state === "never" ? null : extra.version || "0.9.4",
+      platform: state === "never" ? null : extra.platform || "linux",
+      os: state === "never" ? null : extra.os || "Ubuntu 24.04",
+      update_available: Boolean(extra.update),
+      device_id: `dev-${serial}`,
+    };
+  }
+  const [home, office, lab] = networks;
+  const hosts = [
+    host(home, 1, "lighthouse-home", { lighthouse: true, relay: true, v6: true }),
+    host(home, 10, "nas", { platform: "linux", os: "TrueNAS SCALE 25.10" }),
+    host(home, 11, "media-server", { v6: true }),
+    host(home, 12, "home-assistant", { os: "Home Assistant OS 17.0" }),
+    host(home, 20, "laptop-anna", { platform: "darwin", os: "macOS 26.2", update: true, version: "0.9.2" }),
+    host(home, 21, "laptop-raj", { platform: "windows", os: "Windows 11 25H2" }),
+    host(home, 22, "phone-anna", { platform: "ios", os: "iOS 26.2" }),
+    host(home, 23, "phone-raj", { platform: "android", os: "Android 16", state: "stale", seen: 25 }),
+    host(home, 30, "printer", { state: "stale", seen: 3 * 24 * 60 + 40, version: "0.8.7", update: true }),
+    host(home, 31, "tablet-kids", { platform: "android", os: "Android 15" }),
+    host(home, 40, "garage-pi", { os: "Raspberry Pi OS 13", v6: true }),
+    host(home, 41, "old-desktop", { state: "never" }),
+    host(office, 1, "lighthouse-office", { lighthouse: true, v6: true }),
+    host(office, 10, "file-server", { os: "Debian 13" }),
+    host(office, 11, "build-runner", { os: "Ubuntu 24.04", update: true, version: "0.9.2" }),
+    host(office, 20, "desk-1", { platform: "windows", os: "Windows 11 25H2" }),
+    host(office, 21, "desk-2", { platform: "darwin", os: "macOS 26.2" }),
+    host(office, 22, "reception-mac", { platform: "darwin", os: "macOS 15.7", state: "stale", seen: 25 }),
+    host(office, 30, "voip-gateway", { relay: true }),
+    host(office, 31, "contractor-laptop", { platform: "windows", os: "Windows 11 24H2", state: "blocked", seen: 9 * 24 * 60 }),
+    host(lab, 1, "lighthouse-lab", { lighthouse: true }),
+    host(lab, 10, "k8s-node-1", { os: "Talos 1.12" }),
+    host(lab, 11, "k8s-node-2", { os: "Talos 1.12" }),
+    host(lab, 12, "k8s-node-3", { os: "Talos 1.12", state: "stale", seen: 25 }),
+    host(lab, 20, "gpu-box", { os: "Ubuntu 24.04", v6: true, update: true, version: "0.9.3" }),
+  ];
+  const stale = params.get("stale");
+  const topology = {
+    networks,
+    hosts,
+    generated_at: new Date(now).toISOString(),
+    stale: Boolean(stale),
+    rate_limited: stale === "rate",
+    last_success: stale ? ago(12) : new Date(now).toISOString(),
+  };
+
+  // ---- Mock Home Assistant ----------------------------------------------------
+  const hass = {
+    locale: { language: "en" },
+    entities: {},
+    connection: {
+      addEventListener() {},
+      removeEventListener() {},
+      subscribeEvents: async () => () => {},
+    },
+    callWS: async (msg) => {
+      if (msg.type === "defined_networking/topology") return structuredClone(topology);
+      throw new Error(`Unexpected command ${msg.type}`);
+    },
+  };
+
+  function card(config) {
+    const element = document.createElement("defined-networking-card");
+    element.setConfig(config);
+    element.hass = hass;
+    return element;
+  }
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+</script>
+<script src="../../custom_components/defined_networking/frontend/defined-networking-card.js"></script>
+<script>
+  const root = document.getElementById("root");
+  const view = params.get("view") || "network";
+
+  if (view === "overview") {
+    root.append(el("h1", "view-title", "Defined Networking"));
+    const grid = el("div", "grid");
+    for (const network of networks) {
+      const mine = hosts.filter((h) => h.network_id === network.id);
+      const column = el("div");
+      const heading = el("div", "heading", network.name);
+      const updates = mine.filter((h) => h.update_available).length;
+      heading.append(el("span", "badge",
+        `${mine.filter((h) => h.connected).length} connected · ${mine.length} hosts · ` +
+        `${updates} ${updates === 1 ? "update" : "updates"}`));
+      column.append(heading, card({ network_id: network.id, show_table: false }));
+      grid.append(column);
+    }
+    root.append(grid);
+  } else {
+    const single = el("div", "single");
+    single.append(card({
+      network_id: params.get("network") || "net-home",
+      show_map: view === "network" || view === "map",
+      show_table: view !== "map",
+    }));
+    root.append(single);
+  }
+
+  // The attention view: "Action required only" on and a search typed in.
+  if (view === "attention") {
+    setTimeout(() => {
+      const shadow = document.querySelector("defined-networking-card").shadowRoot;
+      shadow.querySelector("button.filter").click();
+      const input = shadow.querySelector("input");
+      input.value = "100.64.10.2";
+      input.dispatchEvent(new Event("input"));
+    }, 200);
+  }
+</script>
+</body>
+</html>
