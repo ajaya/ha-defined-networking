@@ -248,8 +248,40 @@ async def test_rate_limited(
     """429 raises DefinedRateLimitError."""
     aioclient_mock.get(HOSTS_URL, status=429, json={"errors": []})
 
-    with pytest.raises(DefinedRateLimitError):
+    with pytest.raises(DefinedRateLimitError) as err:
         await _client(hass).hosts()
+
+    assert err.value.retry_after is None
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("120", 120.0),
+        ("0", 0.0),
+        ("-5", None),
+        ("soon", None),
+        ("Sat, 12 Dec 2026 20:32:00 GMT", 120.0),
+        ("Sat, 12 Dec 2026 20:29:00 GMT", 0.0),
+        ("Sat, 12 Dec 2026 20:31:00 -0000", 60.0),
+    ],
+)
+@pytest.mark.freeze_time("2026-12-12T20:30:00Z")
+async def test_rate_limited_retry_after(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    header: str,
+    expected: float | None,
+) -> None:
+    """429 carries the Retry-After wait in seconds (delta or HTTP date)."""
+    aioclient_mock.get(
+        HOSTS_URL, status=429, json={"errors": []}, headers={"Retry-After": header}
+    )
+
+    with pytest.raises(DefinedRateLimitError) as err:
+        await _client(hass).hosts()
+
+    assert err.value.retry_after == expected
 
 
 async def test_server_error(

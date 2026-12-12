@@ -2,7 +2,8 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import aiohttp
@@ -23,7 +24,15 @@ class DefinedAuthError(DefinedApiError):
 
 
 class DefinedRateLimitError(DefinedApiError):
-    """The API rate limit was hit (HTTP 429)."""
+    """The API rate limit was hit (HTTP 429).
+
+    retry_after is the wait in seconds the API asked for, or None if it gave none.
+    """
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        """Store the wait the API asked for."""
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class DefinedClient:
@@ -94,7 +103,10 @@ class DefinedClient:
                 if resp.status in (401, 403):
                     raise DefinedAuthError(f"API key rejected (HTTP {resp.status})")
                 if resp.status == 429:
-                    raise DefinedRateLimitError("Rate limited (HTTP 429)")
+                    raise DefinedRateLimitError(
+                        "Rate limited (HTTP 429)",
+                        _retry_after(resp.headers.get("Retry-After")),
+                    )
                 if resp.status >= 400:
                     raise DefinedApiError(f"GET {path} failed (HTTP {resp.status})")
                 return await resp.json()
@@ -102,6 +114,21 @@ class DefinedClient:
             raise DefinedApiError(f"GET {path} timed out") from err
         except aiohttp.ClientError as err:
             raise DefinedApiError(f"GET {path} failed: {err}") from err
+
+
+def _retry_after(value: str | None) -> float | None:
+    """Return a Retry-After header (seconds or HTTP date) as seconds from now."""
+    if not value:
+        return None
+    if value.strip().isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except TypeError, ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max((when - datetime.now(UTC)).total_seconds(), 0.0)
 
 
 @contextmanager
