@@ -2,6 +2,12 @@
 
 # Defined Networking for Home Assistant
 
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Validate](https://github.com/ajaya/ha-defined-networking/actions/workflows/validate.yml/badge.svg?branch=master)](https://github.com/ajaya/ha-defined-networking/actions/workflows/validate.yml)
+[![Tests](https://github.com/ajaya/ha-defined-networking/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/ajaya/ha-defined-networking/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/ajaya/ha-defined-networking)](https://github.com/ajaya/ha-defined-networking/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/ajaya/ha-defined-networking)](LICENSE)
+
 A read-only Home Assistant integration for [Defined Networking](https://www.defined.net) (managed Nebula). It
 shows every host in your organization: whether it is connected, when it last connected, its client version and
 whether an update is available. It also adds a network-map card and a ready-made dashboard.
@@ -12,15 +18,18 @@ Requires Home Assistant 2026.3 or later.
 
 ### HACS (custom repository)
 
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ajaya&repository=ha-defined-networking&category=integration)
+
 1. In HACS, open the menu (⋮), choose **Custom repositories**, and add
-   `https://github.com/ajaya/ha-defined-networking` with type **Integration**.
+   `https://github.com/ajaya/ha-defined-networking` with type **Integration** (or use the button above).
 2. Search for **Defined Networking**, install it and restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration → Defined Networking** and enter your API key.
 
 ### Manual
 
-1. Copy `custom_components/defined_networking` from this repository (or a release) into the
-   `custom_components` folder of your Home Assistant configuration directory.
+1. Copy `custom_components/defined_networking` from this repository into the `custom_components` folder of your
+   Home Assistant configuration directory. Each release also has a `defined_networking.zip` of that folder; unzip
+   it into `custom_components/defined_networking`.
 2. Restart Home Assistant.
 3. Add the integration as in step 3 above.
 
@@ -202,7 +211,8 @@ uv pip install -p .venv -r requirements_test.txt
 ```
 
 The card test needs Node.js. `scripts/make_brand.py` regenerates the generic brand images in
-`custom_components/defined_networking/brand/`.
+`custom_components/defined_networking/brand/`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full gate and
+conventions, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Licence
 

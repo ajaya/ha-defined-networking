@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in the integration or the card does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. This is an unofficial integration; please do not contact Defined Networking support about it.
+        Diagnostics redact your API key, host and network names, IP addresses, CIDRs and organization, but please look through anything you attach before posting.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.10.4"
+    validations:
+      required: true
+  - type: input
+    id: integration_version
+    attributes:
+      label: Integration version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → Devices & services → Defined Networking → ⋮ → Download diagnostics, then drag the file here.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines with `custom_components.defined_networking` set to debug. Remove anything private.
+      render: text

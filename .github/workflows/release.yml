@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Check version and attach zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Manifest version matches the tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          manifest=$(jq -r .version custom_components/defined_networking/manifest.json)
+          if [ "$manifest" != "${TAG#v}" ]; then
+            echo "::error::manifest.json version $manifest does not match tag $TAG"
+            exit 1
+          fi
+      - name: Build defined_networking.zip
+        run: |
+          cd custom_components/defined_networking
+          zip -r "$GITHUB_WORKSPACE/defined_networking.zip" . -x '__pycache__/*' '*.pyc'
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" defined_networking.zip --clobber
