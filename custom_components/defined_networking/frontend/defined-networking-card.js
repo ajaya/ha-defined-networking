@@ -17,8 +17,16 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 // character as a fraction of the font size (generous for proportional fonts).
 const LABEL_OFFSET = 12;
 const CHAR_WIDTH = 0.62;
-// Above this many ring hosts the labels overlap; the tooltip and table name them.
-const MAX_RING_LABELS = 20;
+// Clear space required between two ring labels, as a fraction of the font size.
+// The width estimate is approximate, so labels closer than this count as touching.
+const LABEL_GAP = 1;
+
+// Network heading badges: entity translation_key -> visible name.
+const BADGE_NAMES = {
+  hosts_connected: "Connected",
+  hosts_total: "Hosts",
+  updates_available: "Updates",
+};
 
 const STATUS_LABELS = {
   connected: "Connected",
@@ -60,6 +68,50 @@ function relativeTime(iso, now, language) {
   if (abs < 3600) return format.format(Math.round(seconds / 60), "minute");
   if (abs < 86400) return format.format(Math.round(seconds / 3600), "hour");
   return format.format(Math.round(seconds / 86400), "day");
+}
+
+/**
+ * Place a label beside each ring node: centred near 12 and 6 o'clock, otherwise
+ * running outwards. Each placement carries its estimated bounding box.
+ */
+function ringLabelPlacements(names, centre, ring, fontSize) {
+  const radius = ring + LABEL_OFFSET;
+  return names.map((text, index) => {
+    const angle = (2 * Math.PI * index) / names.length - Math.PI / 2;
+    const cos = Math.cos(angle);
+    const anchor = Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end";
+    const x = centre + radius * cos;
+    const y = centre + radius * Math.sin(angle) + fontSize / 3;
+    const width = text.length * fontSize * CHAR_WIDTH;
+    const left = anchor === "start" ? x : anchor === "end" ? x - width : x - width / 2;
+    return {
+      text,
+      anchor,
+      x,
+      y,
+      box: { left, right: left + width, top: y - fontSize, bottom: y + fontSize * 0.25 },
+    };
+  });
+}
+
+/** Whether any two labels come closer than LABEL_GAP font sizes. */
+function labelsOverlap(placements, fontSize) {
+  const gap = LABEL_GAP * fontSize;
+  for (let i = 0; i < placements.length; i += 1) {
+    const a = placements[i].box;
+    for (let j = i + 1; j < placements.length; j += 1) {
+      const b = placements[j].box;
+      if (
+        a.left < b.right + gap &&
+        b.left < a.right + gap &&
+        a.top < b.bottom + gap &&
+        b.top < a.bottom + gap
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** Shorten a label for the map; the full name stays in the tooltip and table. */
@@ -360,7 +412,15 @@ class DefinedNetworkingCard extends HTMLElement {
     const others = hosts.filter((host) => !host.is_lighthouse).sort(byName);
     const fontSize = others.length > 16 ? 8 : 10;
     const maxLabel = others.length > 16 ? 12 : 16;
-    const ringLabels = others.length <= MAX_RING_LABELS;
+    // Label the ring only if no two labels would overlap at their real spacing;
+    // otherwise the node tooltips and the table carry the names.
+    const placements = ringLabelPlacements(
+      others.map((host) => shorten(host.name, maxLabel)),
+      centre,
+      ring,
+      fontSize,
+    );
+    const ringLabels = !labelsOverlap(placements, fontSize);
     // Widen the view so the longest label at 3 or 9 o'clock fits on either side.
     const longest = ringLabels
       ? Math.max(0, ...others.map((host) => shorten(host.name, maxLabel).length))
@@ -408,17 +468,14 @@ class DefinedNetworkingCard extends HTMLElement {
           }),
         );
       }
-      const cos = Math.cos(angle);
-      const anchor = Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end";
-      const labelX = centre + (ring + LABEL_OFFSET) * cos;
-      const labelY = centre + (ring + LABEL_OFFSET) * Math.sin(angle) + fontSize / 3;
       nodes.append(this._node(host, x, y, 7));
       if (ringLabels) {
+        const label = placements[index];
         nodes.append(
           s(
             "text",
-            { x: labelX, y: labelY, "text-anchor": anchor, "font-size": fontSize },
-            [shorten(host.name, maxLabel)],
+            { x: label.x, y: label.y, "text-anchor": label.anchor, "font-size": fontSize },
+            [label.text],
           ),
         );
       }
@@ -603,10 +660,17 @@ class DefinedNetworkingDashboardStrategy extends HTMLElement {
       type: "heading",
       heading: network.name,
       heading_style: "title",
-      badges: ["hosts_connected", "hosts_total", "updates_available"]
-        .map((key) => entityOf(network.device_id, key))
-        .filter(Boolean)
-        .map((entity) => ({ type: "entity", entity })),
+      // A bare icon and number is ambiguous, so each badge shows its name too.
+      badges: Object.entries(BADGE_NAMES)
+        .map(([key, name]) => ({ entity: entityOf(network.device_id, key), name }))
+        .filter((badge) => badge.entity)
+        .map(({ entity, name }) => ({
+          type: "entity",
+          entity,
+          name,
+          show_state: true,
+          state_content: ["name", "state"],
+        })),
     });
     const mapCard = (network, extra) => ({
       type: `custom:${CARD_TYPE}`,

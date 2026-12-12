@@ -121,8 +121,9 @@ show_table: false
 
 The card reads its data through an admin-only websocket command, so it shows the map and table to Home Assistant
 administrators only. If the Defined API cannot be reached, the card keeps the last data, greys the statuses and
-shows "Defined Networking API unreachable — showing data from …" with the age of that data. Networks with more
-than 20 hosts around the ring leave out the map labels; hover a node or use the table for names.
+shows "Defined Networking API unreachable — showing data from …" with the age of that data. When host names
+around the ring would overlap (in practice from about 19 hosts), the map leaves out its labels; hover a node or use
+the table for names.
 
 ## Dashboard
 

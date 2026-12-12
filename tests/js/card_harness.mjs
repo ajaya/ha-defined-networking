@@ -131,6 +131,15 @@ hang = false;
 const dashboard = await Strategy.generate({}, hass);
 const cards = JSON.stringify(dashboard);
 assert.ok(cards.includes('"network_id":"n1"') && cards.includes('"network_id":"n2"'));
+// Heading badges carry a visible name, not just an icon and a number.
+const badge = dashboard.views[0].sections[0].cards[0].badges[0];
+assert.deepEqual(badge, {
+  type: "entity",
+  entity: "sensor.c",
+  name: "Connected",
+  show_state: true,
+  state_content: ["name", "state"],
+});
 assert.deepEqual(
   dashboard.views.map((view) => view.path),
   ["overview", "same", "same-2"],
@@ -179,21 +188,28 @@ await attention._refresh();
 assert.deepEqual(rowIds(), []);
 assert.ok(all(shadow).some((n) => n.text === "Nothing needs attention."));
 
-// More than 20 ring hosts: no ring labels (tooltip and table carry the names).
-const many = Array.from({ length: 21 }, (_, i) => host(`h${i}`, `host-${i}`));
-current = hostsOnly(host("lh", "lh", { is_lighthouse: true }), ...many);
+// Ring labels are dropped when any two would overlap, judged from their real
+// spacing: 20 hosts with 12-character names collide near 6 o'clock, so none show.
+const ringLabels = () =>
+  all(shadow).filter((n) => n.tag === "text").map((n) => n.text).filter((t) => t.startsWith("h"));
+const lighthouse = host("lh", "lh", { is_lighthouse: true });
+const named = (count, name) =>
+  Array.from({ length: count }, (_, i) => host(`h${i}`, name(i)));
+current = hostsOnly(lighthouse, ...named(20, (i) => `host-clearstack-${i}`));
 const crowded = new Card();
 crowded.setConfig({ network_id: "n1", show_table: false });
 crowded.connectedCallback();
 crowded.hass = hass;
 await flush();
-let labels = all(shadow).filter((n) => n.tag === "text").map((n) => n.text);
-assert.ok(!labels.some((t) => t.startsWith("host-")), labels.join("|"));
-assert.ok(all(shadow).some((n) => n.tag === "title" && n.text.startsWith("host-0 ")));
-current = hostsOnly(host("lh", "lh", { is_lighthouse: true }), ...many.slice(0, 20));
+assert.deepEqual(ringLabels(), []);
+assert.ok(all(shadow).some((n) => n.tag === "title" && n.text.startsWith("host-clearstack-0 ")));
+// The same 20 hosts with short names fit, as do a few hosts with long names.
+current = hostsOnly(lighthouse, ...named(20, (i) => `h${i}`));
 await crowded._refresh();
-labels = all(shadow).filter((n) => n.tag === "text").map((n) => n.text);
-assert.equal(labels.filter((t) => t.startsWith("host-")).length, 20);
+assert.equal(ringLabels().length, 20);
+current = hostsOnly(lighthouse, ...named(6, (i) => `host-clearstack-${i}`));
+await crowded._refresh();
+assert.equal(ringLabels().length, 6);
 
 // A last_seen in the future (clock skew) reads like now, not "in N minutes".
 const future = new Date(Date.now() + 10 * 60 * 1000).toISOString();
