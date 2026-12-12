@@ -237,9 +237,23 @@ function shorten(text, max) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** Replace a node's content with one text node (no markup parsing). */
+// The text each node was last given by setText, so unchanged text is not rewritten.
+const TEXTS = new WeakMap();
+
+/** Replace a node's content with one text node, only if the text changed. */
 function setText(node, text) {
+  if (TEXTS.get(node) === text) return;
+  TEXTS.set(node, text);
   node.replaceChildren(document.createTextNode(text));
+}
+
+/** Make nodes a parent's children, leaving the parent alone if they already are. */
+function syncChildren(parent, nodes) {
+  const current = parent.children;
+  if (current.length === nodes.length && nodes.every((node, i) => current[i] === node)) {
+    return;
+  }
+  parent.replaceChildren(...nodes);
 }
 
 /** Create an HTML element with attributes and children (strings become text). */
@@ -346,9 +360,12 @@ class DefinedNetworkingCard extends HTMLElement {
     this._actionOnly = new Map();
     // Each network's table body and hosts, for updating rows in place while typing.
     this._tables = new Map();
-    // Live regions are kept as single elements so screen readers hear changes.
+    // The card shell, banner and each network's section, search bar and table are
+    // built once and updated in place, so live regions and the search box stay put.
+    this._card = null;
+    this._content = null;
     this._banner = null;
-    this._counts = new Map();
+    this._sections = new Map();
   }
 
   setConfig(config) {
@@ -489,8 +506,8 @@ class DefinedNetworkingCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
-    // Keep keyboard focus (and the caret in a search box) on the same row, sort
-    // button or search box across re-renders.
+    // Keep keyboard focus (and the caret in a search box) on the same row or sort
+    // button across re-renders; the search box itself is never replaced.
     const focused = this.shadowRoot.activeElement;
     const focusKey = focused && focused.getAttribute && focused.getAttribute("data-focus");
     const caret =
@@ -499,13 +516,22 @@ class DefinedNetworkingCard extends HTMLElement {
         : null;
     this._focusables = new Map();
     this._tables = new Map();
+    if (!this._card) {
+      this._card = h("ha-card");
+      this._content = h("div", { class: "content" });
+      this._card.append(this._updateBanner(false), this._content);
+      this.shadowRoot.replaceChildren(h("style", {}, [STYLE]), this._card);
+    }
     const stale = Boolean(this._topology && this._topology.stale && !this._error);
-    const card = h("ha-card", { class: stale ? "stale-data" : null });
-    card.append(this._updateBanner(stale));
+    if (stale) this._card.setAttribute("class", "stale-data");
+    else this._card.removeAttribute("class");
+    this._updateBanner(stale);
+
+    const nodes = [];
     if (this._error) {
-      card.append(h("p", { class: "error" }, [`Defined Networking: ${this._error}`]));
+      nodes.push(h("p", { class: "error" }, [`Defined Networking: ${this._error}`]));
     } else if (!this._topology) {
-      card.append(h("p", { class: "message" }, ["Loading…"]));
+      nodes.push(h("p", { class: "message" }, ["Loading…"]));
     } else {
       const networks = this._networks();
       if (!networks.length) {
@@ -514,17 +540,22 @@ class DefinedNetworkingCard extends HTMLElement {
           : this._config.network
           ? `No Defined Networking network named “${this._config.network}”.`
           : "No Defined Networking networks.";
-        card.append(h("p", { class: "message" }, [text]));
+        nodes.push(h("p", { class: "message" }, [text]));
       }
-      for (const network of networks) card.append(this._renderNetwork(network));
+      const shown = new Set(networks.map((network) => network.id));
+      for (const id of [...this._sections.keys()]) {
+        if (!shown.has(id)) this._sections.delete(id);
+      }
+      for (const network of networks) nodes.push(this._renderNetwork(network));
     }
-    this.shadowRoot.replaceChildren(h("style", {}, [STYLE]), card);
+    syncChildren(this._content, nodes);
+
     let target = focusKey && this._focusables.get(focusKey);
     if (!target && focusKey && focusKey.startsWith("row:")) {
       // The focused row was filtered out or is gone: fall back to its search box.
       target = this._focusables.get(`search:${focusKey.split(":")[1]}`);
     }
-    if (target) {
+    if (target && target !== focused) {
       target.focus();
       if (caret && typeof target.setSelectionRange === "function") {
         target.setSelectionRange(caret[0], caret[1]);
@@ -556,26 +587,40 @@ class DefinedNetworkingCard extends HTMLElement {
     return this._sorts.get(networkId) || this._defaultSort;
   }
 
+  /** Return a network's section, built once and updated in place. */
   _renderNetwork(network) {
+    let parts = this._sections.get(network.id);
+    if (!parts) {
+      parts = {
+        section: h("section", { class: "network" }),
+        title: h("h2", { class: "title" }),
+        subtitle: h("p", { class: "subtitle" }),
+        map: h("div", { class: "map-slot" }),
+        empty: h("p", { class: "message" }, ["Nothing needs attention."]),
+      };
+      this._sections.set(network.id, parts);
+    }
     const hosts = this._hostsOf(network);
     const attentionOnly = this._config.attention_only;
-    const section = h("section", { class: "network" }, [
-      h("h2", { class: "title" }, [network.name]),
-      h("p", { class: "subtitle" }, [
-        attentionOnly
-          ? "Hosts not connected or with a client update"
-          : "Status from the Defined Networking API",
-      ]),
-    ]);
+    setText(parts.title, network.name);
+    setText(
+      parts.subtitle,
+      attentionOnly
+        ? "Hosts not connected or with a client update"
+        : "Status from the Defined Networking API",
+    );
+    const children = [parts.title, parts.subtitle];
     if (this._showMap()) {
-      section.append(this._renderMap(network, hosts), this._renderLegend(hosts));
+      parts.map.replaceChildren(this._renderMap(network, hosts), this._renderLegend(hosts));
+      children.push(parts.map);
     }
     if (attentionOnly && !hosts.length) {
-      section.append(h("p", { class: "message" }, ["Nothing needs attention."]));
+      children.push(parts.empty);
     } else if (this._showTable()) {
-      section.append(...this._renderTable(network, hosts));
+      children.push(...this._renderTable(network, hosts, parts));
     }
-    return section;
+    syncChildren(parts.section, children);
+    return parts.section;
   }
 
   _renderLegend(hosts) {
@@ -714,14 +759,18 @@ class DefinedNetworkingCard extends HTMLElement {
     ]);
   }
 
-  /** Return the search box (unless hidden) and the sortable, filtered host table. */
-  _renderTable(network, hosts) {
-    const body = h("tbody");
-    this._tables.set(network.id, { hosts, body });
-    const table = h("table", {}, [h("thead", {}, [this._renderHeader(network)]), body]);
-    const search = this._config.show_search ? this._renderSearch(network) : null;
+  /** Return the search bar (unless hidden) and the sortable, filtered host table. */
+  _renderTable(network, hosts, parts) {
+    if (!parts.table) {
+      parts.thead = h("thead");
+      parts.body = h("tbody");
+      parts.table = h("table", {}, [parts.thead, parts.body]);
+    }
+    parts.thead.replaceChildren(this._renderHeader(network));
+    this._tables.set(network.id, { hosts, body: parts.body, parts });
+    const search = this._config.show_search ? this._renderSearch(network, parts) : null;
     this._fillTable(network.id);
-    return search ? [search, table] : [table];
+    return search ? [search, parts.table] : [parts.table];
   }
 
   /** Fill a network's table body and count from its search, filter and sort. */
@@ -746,58 +795,56 @@ class DefinedNetworkingCard extends HTMLElement {
       rows.push(h("tr", {}, [h("td", { colspan: COLUMNS.length, class: "muted" }, [text])]));
     }
     body.replaceChildren(...rows);
-    const count = this._counts.get(networkId);
-    if (count) setText(count, `${shown.length} of ${hosts.length} hosts`);
+    const { bar } = this._tables.get(networkId).parts;
+    if (bar) setText(bar.count, `${shown.length} of ${hosts.length} hosts`);
   }
 
-  _renderSearch(network) {
-    const input = h("input", {
-      type: "search",
-      placeholder: "Search hosts",
-      "aria-label": `Search hosts in ${network.name}`,
-      "data-focus": `search:${network.id}`,
-    });
-    input.value = this._searches.get(network.id) || "";
-    // Typing only refreshes the rows and the count, so the box, its caret and any
-    // IME composition are left alone.
-    const search = () => {
-      this._searches.set(network.id, input.value);
-      this._fillTable(network.id);
-    };
-    input.addEventListener("input", (event) => {
-      if (!event.isComposing) search();
-    });
-    input.addEventListener("compositionend", search);
-    input.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || !input.value) return;
-      event.preventDefault();
-      input.value = "";
-      search();
-    });
-    this._focusables.set(`search:${network.id}`, input);
-
-    const actionOnly = Boolean(this._actionOnly.get(network.id));
-    const chipKey = `actiononly:${network.id}`;
-    const chip = h(
-      "button",
-      {
-        type: "button",
-        class: `chip filter${actionOnly ? " on" : ""}`,
-        "aria-pressed": String(actionOnly),
-        "data-focus": chipKey,
-      },
-      ["Action required only"],
-    );
-    chip.addEventListener("click", () => {
-      this._actionOnly.set(network.id, !actionOnly);
-      this._render();
-    });
-    this._focusables.set(chipKey, chip);
-
-    if (!this._counts.has(network.id)) {
-      this._counts.set(network.id, h("span", { class: "count", role: "status" }));
+  /** Return the network's search bar: box, filter chip and count, built once. */
+  _renderSearch(network, parts) {
+    const id = network.id;
+    if (!parts.bar) {
+      const input = h("input", { type: "search", placeholder: "Search hosts", "data-focus": `search:${id}` });
+      // Typing only refreshes the rows and the count, so the box, its caret and any
+      // IME composition are left alone.
+      const search = () => {
+        this._searches.set(id, input.value);
+        this._fillTable(id);
+      };
+      input.addEventListener("input", (event) => {
+        if (!event.isComposing) search();
+      });
+      input.addEventListener("compositionend", search);
+      input.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !input.value) return;
+        event.preventDefault();
+        input.value = "";
+        search();
+      });
+      const chip = h("button", { type: "button", "data-focus": `actiononly:${id}` }, [
+        "Action required only",
+      ]);
+      chip.addEventListener("click", () => {
+        this._actionOnly.set(id, !this._actionOnly.get(id));
+        this._updateChip(parts.bar);
+        this._fillTable(id);
+      });
+      const count = h("span", { class: "count", role: "status" });
+      parts.bar = { id, input, chip, count, element: h("div", { class: "search" }, [input, chip, count]) };
     }
-    return h("div", { class: "search" }, [input, chip, this._counts.get(network.id)]);
+    const { input, chip } = parts.bar;
+    input.setAttribute("aria-label", `Search hosts in ${network.name}`);
+    const query = this._searches.get(id) || "";
+    if (input.value !== query) input.value = query;
+    this._updateChip(parts.bar);
+    this._focusables.set(`search:${id}`, input);
+    this._focusables.set(`actiononly:${id}`, chip);
+    return parts.bar.element;
+  }
+
+  _updateChip(bar) {
+    const on = Boolean(this._actionOnly.get(bar.id));
+    bar.chip.setAttribute("class", `chip filter${on ? " on" : ""}`);
+    bar.chip.setAttribute("aria-pressed", String(on));
   }
 
   _renderHeader(network) {

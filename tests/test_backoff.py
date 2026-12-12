@@ -445,3 +445,59 @@ async def test_scheduled_refresh_follows_backoff(
     await hass.async_block_till_done()
     assert aioclient_mock.call_count == 2
     assert coordinator.rate_limited is False
+
+
+@pytest.mark.usefixtures("no_jitter", "frozen_now")
+async def test_skipped_refresh_keeps_poll_schedule(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    fixtures,
+) -> None:
+    """A manual refresh skipped in the backoff window does not push the poll back."""
+    coordinator = await _start(hass, config_entry, aioclient_mock, fixtures)
+    _rate_limit(aioclient_mock)
+    await coordinator.async_refresh()
+    assert coordinator.update_interval == 2 * BASE
+
+    _serve(aioclient_mock, fixtures)
+    freezer.tick(timedelta(seconds=60))
+    await coordinator.async_refresh()  # skipped: 60 s before the next poll
+    assert aioclient_mock.call_count == 0
+    assert coordinator.update_interval == timedelta(seconds=60)
+
+    freezer.tick(timedelta(seconds=65))  # about 125 s after the 429
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert aioclient_mock.call_count == 2
+    assert coordinator.rate_limited is False
+
+
+@pytest.mark.usefixtures("no_jitter", "frozen_now")
+async def test_skipped_refresh_after_failure_stays_failed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    fixtures,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A skipped refresh after a failed attempt keeps reporting the failure."""
+    coordinator = await _start(hass, config_entry, aioclient_mock, fixtures)
+    before = coordinator.data
+    _rate_limit(aioclient_mock)
+    await coordinator.async_refresh()
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(NETWORKS_URL, status=500)
+    await _refresh(coordinator, freezer)
+    assert coordinator.last_update_success is False
+    caplog.clear()
+
+    freezer.tick(timedelta(seconds=10))
+    await coordinator.async_refresh()  # skipped inside the backoff window
+
+    assert aioclient_mock.call_count == 1  # only the 500
+    assert coordinator.last_update_success is False
+    assert coordinator.data is before
+    assert "recovered" not in caplog.text.lower()

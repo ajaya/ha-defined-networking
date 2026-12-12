@@ -67,6 +67,8 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
         # earliest time the API may be asked again while backing off.
         self._retry_floor: timedelta | None = None
         self._next_allowed: datetime | None = None
+        # Why the last real attempt failed (not a rate limit), or None if it worked.
+        self._last_failure: str | None = None
 
     async def _async_update_data(self) -> Snapshot:
         """Fetch a fresh snapshot, mapping API errors to coordinator errors.
@@ -81,14 +83,24 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
             and self._next_allowed is not None
             and dt_util.utcnow() < self._next_allowed - SCHEDULE_GRACE
         ):
+            # Keep the planned poll: Home Assistant schedules the next refresh
+            # update_interval after this one, so aim it at _next_allowed.
+            self.update_interval = max(
+                self._next_allowed - dt_util.utcnow(), timedelta(seconds=1)
+            )
+            if self._last_failure is not None:
+                # Do not turn a failed state into success without asking the API.
+                raise UpdateFailed(self._last_failure)
             return self.data
         try:
             return await self._fetch()
         except DefinedAuthError as err:
             self._org = None
             self._successes = 0
+            self._last_failure = str(err)
             raise ConfigEntryAuthFailed(str(err)) from err
         except DefinedRateLimitError as err:
+            self._last_failure = None
             self._back_off(err.retry_after)
             if self.data is None:
                 raise UpdateFailed(str(err), retry_after=err.retry_after) from err
@@ -96,6 +108,7 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
             return self.data
         except DefinedApiError as err:
             self._successes = 0
+            self._last_failure = str(err)
             raise UpdateFailed(str(err)) from err
         finally:
             self._schedule()
@@ -122,6 +135,7 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
         )
         self.last_success = dt_util.utcnow()
         self.rate_limited = False
+        self._last_failure = None
         self._retry_floor = None
         self._successes += 1
         if self._successes >= RECOVERY_SUCCESSES and self.poll_interval > SCAN_INTERVAL:

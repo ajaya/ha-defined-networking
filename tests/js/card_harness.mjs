@@ -122,11 +122,14 @@ assert.equal(focused.attrs["data-host-id"], "b");
 
 // The interval re-renders the relative times even while a fetch hangs.
 hang = true;
-const renders = shadow.renders;
+let renderCalls = 0;
+const realRender = card._render.bind(card);
+card._render = () => { renderCalls += 1; realRender(); };
 card._tick();
 await flush();
 card._tick();
-assert.equal(shadow.renders, renders + 2);
+assert.equal(renderCalls, 2);
+card._render = realRender;
 
 // Strategy: no editor, passes network_id to the cards, exact registration.
 const Strategy = registry["ll-strategy-dashboard-defined-networking"];
@@ -357,7 +360,7 @@ before.focus();
 before.setSelectionRange(2, 2);
 await table._refresh();
 const after = searchBox();
-assert.notEqual(after, before);
+assert.equal(after, before, "the search box is kept, not rebuilt");
 assert.equal(shadow.activeElement, after);
 assert.equal(after.value, "beta");
 assert.equal(after.selectionStart, 2);
@@ -396,12 +399,14 @@ live.hass = hass;
 await flush();
 const box = searchBox();
 const count = all(shadow).find((n) => n.attrs && n.attrs.class === "count");
-const rendersBefore = shadow.renders;
+let liveRenders = 0;
+const liveRender = live._render.bind(live);
+live._render = () => { liveRenders += 1; liveRender(); };
 
 // Typing updates only the rows and the count: same input, same count, no re-render.
 box.value = "beta";
 box.fire("input");
-assert.equal(shadow.renders, rendersBefore);
+assert.equal(liveRenders, 0);
 assert.equal(searchBox(), box);
 assert.deepEqual(rowIds().sort(), ["v11", "v2"]);
 assert.equal(all(shadow).find((n) => n.attrs && n.attrs.class === "count"), count);
@@ -415,9 +420,21 @@ box.fire("compositionend");
 assert.deepEqual(rowIds(), ["blk"]);
 assert.equal(count.text, "1 of 5 hosts");
 
-// The count stays the same element across the minute refresh.
+// The minute refresh keeps the card shell, banner, sections and count attached,
+// and does not rewrite text that did not change.
+const haCard = all(shadow).find((n) => n.tag === "ha-card");
+const liveBanner = all(shadow).find((n) => n.attrs && n.attrs.class === "banner");
+const section = all(shadow).find((n) => n.tag === "section");
+const shellWrites = [shadow.renders, haCard.renders, section.renders, count.renders, liveBanner.renders];
 await live._refresh();
+assert.equal(all(shadow).find((n) => n.tag === "ha-card"), haCard);
+assert.equal(all(shadow).find((n) => n.attrs && n.attrs.class === "banner"), liveBanner);
+assert.equal(all(shadow).find((n) => n.tag === "section"), section);
 assert.equal(all(shadow).find((n) => n.attrs && n.attrs.class === "count"), count);
+assert.deepEqual(
+  [shadow.renders, haCard.renders, section.renders, count.renders, liveBanner.renders],
+  shellWrites,
+);
 assert.equal(searchBox().value, "gam");
 
 // Focus fallback: a focused row that is filtered out hands focus to the search box.
