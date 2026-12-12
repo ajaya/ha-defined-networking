@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import logging
+import random
 from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
@@ -19,12 +20,18 @@ from .const import (
     DOMAIN,
     SCAN_INTERVAL,
 )
-from .models import Host, Network, Snapshot
+from .models import Host, Network, Organization, Snapshot
 
 if TYPE_CHECKING:
     from . import DefinedConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# Adaptive backoff on HTTP 429: double (or honour Retry-After) up to the cap, and
+# halve again after RECOVERY_SUCCESSES good refreshes in a row.
+MAX_INTERVAL = timedelta(minutes=15)
+RECOVERY_SUCCESSES = 3
+JITTER = 0.1
 
 
 class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
@@ -46,19 +53,67 @@ class DefinedCoordinator(DataUpdateCoordinator[Snapshot]):
         self.client = client
         self._warned_selection_gone = False
         self.last_success: datetime | None = None
+        # The organization is read once per load (and again after an auth error),
+        # so a refresh costs two requests: networks and hosts.
+        self._org: Organization | None = None
+        # poll_interval is the backoff interval; update_interval adds jitter to it.
+        self.poll_interval = SCAN_INTERVAL
+        self.rate_limited = False
+        self._successes = 0
+        self._random = random.Random()
 
     async def _async_update_data(self) -> Snapshot:
-        """Fetch a fresh snapshot, mapping API errors to coordinator errors."""
+        """Fetch a fresh snapshot, mapping API errors to coordinator errors.
+
+        A rate limit backs off and, once there is data, keeps the last snapshot
+        (flagged by rate_limited) instead of failing the refresh.
+        """
         try:
-            snapshot = await self.client.snapshot()
+            return await self._fetch()
         except DefinedAuthError as err:
+            self._org = None
+            self._successes = 0
             raise ConfigEntryAuthFailed(str(err)) from err
         except DefinedRateLimitError as err:
-            raise UpdateFailed(str(err), retry_after=err.retry_after) from err
+            self._back_off(err.retry_after)
+            if self.data is None:
+                raise UpdateFailed(str(err), retry_after=err.retry_after) from err
+            self.rate_limited = True
+            return self.data
         except DefinedApiError as err:
+            self._successes = 0
             raise UpdateFailed(str(err)) from err
+        finally:
+            self.update_interval = self.poll_interval * self._random.uniform(
+                1 - JITTER, 1 + JITTER
+            )
+
+    async def _fetch(self) -> Snapshot:
+        """Read networks and hosts, and the organization if not known yet."""
+        if self._org is None:
+            self._org = await self.client.whoami()
+        snapshot = Snapshot(
+            org=self._org,
+            networks=await self.client.networks(),
+            hosts=await self.client.hosts(),
+        )
         self.last_success = dt_util.utcnow()
+        self.rate_limited = False
+        self._successes += 1
+        if self._successes >= RECOVERY_SUCCESSES and self.poll_interval > SCAN_INTERVAL:
+            self.poll_interval = max(SCAN_INTERVAL, self.poll_interval / 2)
+            self._successes = 0
         return snapshot
+
+    def _back_off(self, retry_after: float | None) -> None:
+        """Lengthen poll_interval after a rate limit and log the new interval."""
+        self._successes = 0
+        wanted = max(self.poll_interval * 2, timedelta(seconds=retry_after or 0))
+        self.poll_interval = min(max(wanted, SCAN_INTERVAL), MAX_INTERVAL)
+        _LOGGER.warning(
+            "Defined Networking API rate limit reached; polling every %d seconds",
+            self.poll_interval.total_seconds(),
+        )
 
     @property
     def stale_after(self) -> timedelta:

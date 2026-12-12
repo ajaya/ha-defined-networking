@@ -49,7 +49,8 @@ async def test_setup_and_unload(
     assert isinstance(config_entry.runtime_data, DefinedRuntimeData)
     assert isinstance(config_entry.runtime_data.client, DefinedClient)
     assert coordinator.config_entry is config_entry
-    assert coordinator.update_interval == timedelta(seconds=60)
+    assert coordinator.poll_interval == timedelta(seconds=60)
+    assert 54 <= coordinator.update_interval.total_seconds() <= 66
     assert coordinator.data.org.id == "org-test"
     assert set(coordinator.data.networks) == {"net-a", "net-b"}
     assert len(coordinator.data.hosts) == 7
@@ -99,7 +100,8 @@ async def test_auth_failure_starts_reauth(
     coordinator = await _setup(hass, config_entry)
 
     aioclient_mock.clear_requests()
-    aioclient_mock.get(WHOAMI_URL, status=403)
+    # whoami is cached after setup, so the revoked key shows on networks.
+    aioclient_mock.get(NETWORKS_URL, status=403)
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
@@ -117,20 +119,20 @@ async def test_rate_limited_keeps_data(
     api_networks,
     api_hosts,
 ) -> None:
-    """A 429 fails the refresh, keeps the last data and does not ask for a key."""
+    """A 429 keeps the last data as a successful refresh and asks for no key."""
     mock_api(aioclient_mock, api_whoami, api_networks, api_hosts)
     coordinator = await _setup(hass, config_entry)
     before = coordinator.data
-    assert coordinator.last_update_success is True
+    assert coordinator.rate_limited is False
 
     aioclient_mock.clear_requests()
-    aioclient_mock.get(WHOAMI_URL, status=429, headers={"Retry-After": "30"})
-    aioclient_mock.get(NETWORKS_URL, params={"pageSize": "500"}, json=api_networks)
+    aioclient_mock.get(NETWORKS_URL, status=429, headers={"Retry-After": "30"})
     aioclient_mock.get(HOSTS_URL, params={"pageSize": "500"}, json=api_hosts)
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
-    assert coordinator.last_update_success is False
+    assert coordinator.last_update_success is True
+    assert coordinator.rate_limited is True
     assert coordinator.data is before
     assert _reauth_flows(hass) == []
     assert config_entry.state is ConfigEntryState.LOADED

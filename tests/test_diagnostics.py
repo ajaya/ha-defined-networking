@@ -35,6 +35,8 @@ async def test_diagnostics_redacted(
     assert result["options"] == dict(config_entry.options)
     assert result["hosts_per_network"] == {"net-a": 5, "net-b": 2}
     assert len(result["organization_id_hash"]) == 12
+    assert 54 <= result["update_interval_seconds"] <= 66
+    assert result["rate_limited"] is False
     hosts = result["snapshot"]["hosts"]
     assert hosts["host-alpha-a"]["name"] == "**REDACTED**"
     assert hosts["host-alpha-a"]["ip_addresses"] == "**REDACTED**"

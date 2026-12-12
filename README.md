@@ -75,7 +75,9 @@ Network entities:
 | Hosts connected | sensor (count) |
 | Updates available | sensor (count) |
 
-Data refreshes every minute.
+Data refreshes about every minute (two API requests per refresh). If the API rate-limits the integration, it
+keeps showing the last data, the card flags it as stale, and polling slows down (doubling, or as long as the API
+asks, up to 15 minutes). After three good refreshes in a row it speeds up again.
 
 ### What "connected" means
 

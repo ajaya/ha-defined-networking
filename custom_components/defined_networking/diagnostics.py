@@ -25,12 +25,15 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: DefinedConfigEntry
 ) -> dict[str, Any]:
     """Return the options, host counts and a redacted snapshot."""
-    snapshot = entry.runtime_data.coordinator.data
+    coordinator = entry.runtime_data.coordinator
+    snapshot = coordinator.data
     org_hash = _hash(snapshot.org.id)
     redacted = asdict(replace(snapshot, org=replace(snapshot.org, id=org_hash)))
     return {
         "options": dict(entry.options),
         "organization_id_hash": org_hash,
+        "update_interval_seconds": coordinator.update_interval.total_seconds(),
+        "rate_limited": coordinator.rate_limited,
         "hosts_per_network": dict(
             Counter(host.network_id for host in snapshot.hosts.values())
         ),

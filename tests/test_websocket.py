@@ -7,7 +7,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.defined_networking.const import DOMAIN
 
-from .conftest import WHOAMI_URL, setup_entry
+from .conftest import NETWORKS_URL, WHOAMI_URL, setup_entry
 
 
 @pytest.mark.usefixtures("api", "frozen_now")
@@ -203,3 +203,26 @@ async def test_topology_stale_after_failed_refresh(
     assert msg["result"]["stale"] is True
     assert msg["result"]["last_success"] == "2026-12-12T20:30:00+00:00"
     assert len(msg["result"]["hosts"]) == 7
+
+
+@pytest.mark.usefixtures("frozen_now")
+async def test_topology_stale_while_rate_limited(
+    hass: HomeAssistant,
+    hass_ws_client,
+    config_entry: MockConfigEntry,
+    api,
+) -> None:
+    """While the API rate-limits us the kept data is reported as stale."""
+    coordinator = await setup_entry(hass, config_entry)
+    api.clear_requests()
+    api.get(NETWORKS_URL, status=429)
+    await coordinator.async_refresh()
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "defined_networking/topology"})
+    msg = await client.receive_json()
+
+    assert msg["success"], msg
+    assert coordinator.last_update_success is True
+    assert msg["result"]["stale"] is True
+    assert msg["result"]["last_success"] == "2026-12-12T20:30:00+00:00"
