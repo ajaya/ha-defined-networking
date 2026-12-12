@@ -11,6 +11,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
     AiohttpClientMocker,
 )
 
+from custom_components.defined_networking import async_remove_config_entry_device
 from custom_components.defined_networking.const import (
     CONF_NETWORKS,
     CONF_STALE_MINUTES,
@@ -163,8 +164,7 @@ async def test_remove_config_entry_device(
     async def remove(device: dr.DeviceEntry) -> bool:
         await client.send_json_auto_id(
             {
-                "type": "config/device_registry/remove_config_entry",
-                "config_entry_id": config_entry.entry_id,
+                "type": "config/device_registry/remove",
                 "device_id": device.id,
             }
         )
@@ -180,3 +180,103 @@ async def test_remove_config_entry_device(
     )
     assert await remove(orphan) is True
     assert _device(hass, "host-deleted") is None
+
+
+async def test_remove_device_without_runtime_data(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """An entry that never set up allows its devices to be removed."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, "host-alpha-a")},
+        name="alpha",
+    )
+
+    assert await async_remove_config_entry_device(hass, config_entry, device) is True
+
+
+async def _refresh_with(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    coordinator,
+    whoami,
+    networks,
+    hosts,
+) -> None:
+    aioclient_mock.clear_requests()
+    mock_api(aioclient_mock, whoami, networks, hosts)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+
+def _has_entity(hass: HomeAssistant, platform: str, unique_id: str) -> bool:
+    from homeassistant.helpers import entity_registry as er
+
+    return (
+        er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id) is not None
+    )
+
+
+@pytest.mark.usefixtures("frozen_now")
+async def test_host_added_after_setup_gets_entities(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    api_whoami,
+    api_networks,
+    api_hosts,
+) -> None:
+    """A host enrolled after setup gets a device and entities on the next refresh."""
+    mock_api(aioclient_mock, api_whoami, api_networks, api_hosts)
+    coordinator = await setup_entry(hass, config_entry)
+    assert not _has_entity(hass, "sensor", "host-new_last_connected")
+
+    more = copy.deepcopy(api_hosts)
+    new = copy.deepcopy(next(h for h in more["data"] if h["id"] == "host-alpha-a"))
+    new.update(id="host-new", name="newbie", ipAddresses=["100.100.0.20"])
+    more["data"].append(new)
+    await _refresh_with(
+        hass, aioclient_mock, coordinator, api_whoami, api_networks, more
+    )
+
+    new_device = _device(hass, "host-new")
+    assert new_device is not None
+    assert new_device.via_device_id == _device(hass, "net-a").id
+    state = hass.states.get(entity_id_for(hass, "sensor", "host-new_last_connected"))
+    assert state.state == "2026-12-12T20:29:00+00:00"
+    connected = entity_id_for(hass, "binary_sensor", "host-new_connected")
+    assert hass.states.get(connected).state == "on"
+    assert (
+        hass.states.get(entity_id_for(hass, "sensor", "net-a_hosts_total")).state == "6"
+    )
+
+
+@pytest.mark.usefixtures("frozen_now")
+async def test_removed_host_returns_gets_entities(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    api_whoami,
+    api_networks,
+    api_hosts,
+) -> None:
+    """A host that disappears and comes back gets its device and entities again."""
+    mock_api(aioclient_mock, api_whoami, api_networks, api_hosts)
+    coordinator = await setup_entry(hass, config_entry)
+
+    fewer = copy.deepcopy(api_hosts)
+    fewer["data"] = [h for h in fewer["data"] if h["id"] != "host-old"]
+    await _refresh_with(
+        hass, aioclient_mock, coordinator, api_whoami, api_networks, fewer
+    )
+    assert _device(hass, "host-old") is None
+    assert not _has_entity(hass, "sensor", "host-old_client_version")
+
+    await _refresh_with(
+        hass, aioclient_mock, coordinator, api_whoami, api_networks, api_hosts
+    )
+    assert _device(hass, "host-old") is not None
+    version = entity_id_for(hass, "sensor", "host-old_client_version")
+    assert hass.states.get(version).state == "0.9.0"
+    update = entity_id_for(hass, "binary_sensor", "host-old_update_available")
+    assert hass.states.get(update).state == "on"

@@ -57,7 +57,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: DefinedConfigEntry) -> 
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: DefinedConfigEntry, device_entry: dr.DeviceEntry
 ) -> bool:
-    """Allow deleting a device only once its host or network is gone."""
+    """Allow deleting a device only once its host or network is gone.
+
+    Without runtime data (setup failed or is retrying) nothing is known to be
+    present, so removal is allowed.
+    """
+    if getattr(entry, "runtime_data", None) is None:
+        return True
     present = _visible_ids(entry)
     return not any(
         domain == DOMAIN and object_id in present

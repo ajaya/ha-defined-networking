@@ -12,7 +12,7 @@ from pytest_homeassistant_custom_component.components.diagnostics import (
 from .conftest import API_KEY, setup_entry
 
 
-@pytest.mark.usefixtures("api", "frozen_now")
+@pytest.mark.usefixtures("api")
 async def test_diagnostics_redacted(
     hass: HomeAssistant, hass_client, config_entry: MockConfigEntry
 ) -> None:
