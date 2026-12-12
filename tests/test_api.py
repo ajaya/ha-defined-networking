@@ -1,5 +1,6 @@
 """Tests for the Defined Networking API client."""
 
+import copy
 from datetime import UTC, datetime
 from typing import Any
 
@@ -73,6 +74,122 @@ async def test_never_seen_host(
     assert never.platform is None
     assert never.os is None
     assert never.update_available is False
+
+
+def _hosts_body(*items: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "data": list(items),
+        "metadata": {
+            "hasNextPage": False,
+            "hasPrevPage": False,
+            "nextCursor": None,
+            "prevCursor": None,
+        },
+    }
+
+
+async def test_update_available_null_is_false(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, api_hosts: dict[str, Any]
+) -> None:
+    """A null updateAvailable reads as False."""
+    item = copy.deepcopy(api_hosts["data"][0])
+    item["metadata"]["updateAvailable"] = None
+    aioclient_mock.get(HOSTS_URL, json=_hosts_body(item))
+
+    host = (await _client(hass).hosts())[item["id"]]
+
+    assert host.update_available is False
+
+
+async def test_metadata_null_host(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, api_hosts: dict[str, Any]
+) -> None:
+    """A host whose metadata is null parses with empty metadata."""
+    item = copy.deepcopy(api_hosts["data"][0])
+    item["metadata"] = None
+    aioclient_mock.get(HOSTS_URL, json=_hosts_body(item))
+
+    host = (await _client(hass).hosts())[item["id"]]
+
+    assert (host.last_seen, host.version, host.platform, host.os) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    assert host.update_available is False
+
+
+def _missing_id(item: dict[str, Any]) -> None:
+    del item["id"]
+
+
+def _bad_timestamp(item: dict[str, Any]) -> None:
+    item["metadata"]["lastSeenAt"] = "not-a-time"
+
+
+@pytest.mark.parametrize("corrupt", [_missing_id, _bad_timestamp])
+async def test_malformed_response_raises_api_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    api_hosts: dict[str, Any],
+    corrupt: Any,
+) -> None:
+    """A host body that cannot be parsed raises DefinedApiError."""
+    item = copy.deepcopy(api_hosts["data"][0])
+    corrupt(item)
+    aioclient_mock.get(HOSTS_URL, json=_hosts_body(item))
+
+    with pytest.raises(DefinedApiError, match="Unexpected API response"):
+        await _client(hass).hosts()
+
+
+@pytest.mark.parametrize(
+    ("body", "url"),
+    [
+        ("not json", WHOAMI_URL),
+        ('{"data": {}}', WHOAMI_URL),
+        (
+            '{"data": [{"id": "net-a"}], "metadata": {"hasNextPage": false}}',
+            NETWORKS_URL,
+        ),
+    ],
+)
+async def test_malformed_body_raises_api_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, body: str, url: str
+) -> None:
+    """Non-JSON or incomplete whoami/networks bodies raise DefinedApiError."""
+    aioclient_mock.get(url, text=body)
+    client = _client(hass)
+    call = client.whoami if url == WHOAMI_URL else client.networks
+
+    with pytest.raises(DefinedApiError, match="Unexpected API response"):
+        await call()
+
+
+@pytest.mark.parametrize("next_cursor", [None, "", "cur-1"])
+async def test_pagination_cursor_loop_guard(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    api_hosts: dict[str, Any],
+    next_cursor: str | None,
+) -> None:
+    """A missing or repeated nextCursor raises instead of looping."""
+    looping = {
+        "data": api_hosts["data"][:1],
+        "metadata": {
+            "hasNextPage": True,
+            "hasPrevPage": False,
+            "nextCursor": next_cursor,
+            "prevCursor": None,
+        },
+    }
+    aioclient_mock.get(HOSTS_URL, json=looping)
+
+    with pytest.raises(DefinedApiError, match="bad page cursor"):
+        await _client(hass).hosts()
+
+    assert aioclient_mock.call_count == (2 if next_cursor else 1)
 
 
 async def test_pagination_follows_cursor(
