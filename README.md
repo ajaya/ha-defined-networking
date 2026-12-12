@@ -120,16 +120,24 @@ show_table: false
 | `show_map` | `true` | Draw the map (lighthouses in the middle, hosts around them). |
 | `show_table` | `true` | List the hosts (see the columns below). |
 | `attention_only` | `false` | List only hosts that are not connected or have a client update (no map). |
-| `show_search` | `true` | Show a search box above the table. |
-| `sort` | `host` (`last_seen` with `attention_only`) | Initial sort column: `host`, `last_seen`, `version`, `ip` or `platform`. |
-| `sort_desc` | `false` | Start with a descending sort. |
+| `show_search` | `true` | Show the search box and the "Action required only" filter above the table. |
+| `sort` | `action` (`last_seen` with `attention_only`) | Initial sort column: `host`, `action`, `last_seen`, `version`, `ip` or `platform`. |
+| `sort_desc` | `true` for `action`, otherwise `false` | Start with a descending sort. |
 
-The table has the columns Host, Last connected, Version, IP address and Platform / OS. The IP address column shows
-the host's first IPv4 overlay address, with any IPv6 addresses below it in smaller text. Click a column header to
-sort by it, and click again to reverse the order. Versions sort numerically (1.9 before 1.10), IP addresses by
-their numbers, and hosts with no value sort last. The search box filters rows as you type, matching host name, IP
-addresses, version, platform and OS, and shows "N of M hosts". Press Escape to clear it. The sort and the search
-stay in place when the card refreshes each minute.
+The table has the columns Host, Action required, Last connected, Version, IP address and Platform / OS.
+
+- **Action required** says what needs doing: "Blocked", "Never enrolled", "Offline" with how long (for example
+  "Offline 3 h"), and "Client update". When there are several, they are joined; the cell is empty when nothing is
+  needed. By default the table lists the hosts that need action first, the most serious first, then the rest by
+  name.
+- **IP address** shows the host's first IPv4 overlay address, with any IPv6 addresses below it in smaller text.
+
+Click a column header to sort by it, and click again to reverse the order. Versions sort numerically (1.9 before
+1.10), IP addresses by their numbers, and hosts with no value sort last.
+
+The search box filters rows as you type, matching host name, IP addresses, version, platform, OS and the actions,
+and shows "N of M hosts". Press Escape to clear it. The **Action required only** chip next to it shows only the
+hosts that need action. The sort, the search and the filter stay in place when the card refreshes each minute.
 
 The card reads its data through an admin-only websocket command, which includes every host's overlay IP addresses,
 so the card shows the map and table to Home Assistant administrators only. If the Defined API cannot be reached, the card keeps the last data, greys the statuses and
@@ -140,8 +148,7 @@ the table for names.
 ## Dashboard
 
 The integration also provides a dashboard: an overview of every network plus one view per network. A network view
-stacks the map, a live "Needs attention" list (`attention_only` card) and the table of all hosts in one full-width
-column.
+shows the map with one full-width table of all hosts under it.
 
 - Home Assistant 2026.5 or later: **Settings → Dashboards → Add dashboard → Community dashboards → Defined
   Networking**.

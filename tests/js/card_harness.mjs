@@ -146,25 +146,20 @@ assert.deepEqual(
   dashboard.views.map((view) => view.path),
   ["overview", "same", "same-2"],
 );
-// "Needs attention" is a live card, not tiles frozen when the dashboard was built.
+// No frozen tiles and no separate attention list: one host table carries it.
 assert.ok(!cards.includes('"type":"tile"'), cards);
-const attentionCards = dashboard.views[1].sections
-  .flatMap((section) => section.cards)
-  .filter((c) => c.attention_only === true);
-assert.equal(attentionCards.length, 1);
-assert.equal(attentionCards[0].type, "custom:defined-networking-card");
-assert.equal(attentionCards[0].network_id, "n1");
-assert.equal(attentionCards[0].show_map, false);
-// A network view is one full-width stack: map, then attention list, then all hosts.
+assert.ok(!cards.includes('"attention_only"'), cards);
+// A network view is one full-width stack: map, then one table of all hosts.
 const netView = dashboard.views[1];
 assert.equal(netView.sections.length, 1);
 assert.equal(netView.sections[0].column_span, netView.max_columns);
 const stack = netView.sections[0].cards;
 assert.deepEqual(
   stack.map((c) => (c.type === "heading" ? `h:${c.heading}` : c.attention_only ? "attention" : c.show_map === false ? "table" : "map")),
-  ["h:Same", "map", "h:Needs attention", "attention", "h:All hosts", "table"],
+  ["h:Same", "map", "table"],
 );
 assert.ok(stack.every((c) => c.grid_options && c.grid_options.columns === "full"));
+assert.equal(stack[2].network_id, "n1");
 assert.deepEqual(window.customStrategies, [
   {
     type: "defined-networking",
@@ -250,13 +245,14 @@ current = { ...hostsOnly(host("s", "s")), stale: false, last_success: lastSucces
 await skew._refresh();
 assert.ok(!all(shadow).some((n) => n.attrs && n.attrs.class === "banner"));
 
-// --- Table: IP column, sorting and search ---
+// --- Table: Action required and IP columns, sorting, search and quick filter ---
 const minutes = (m) => new Date(Date.now() + m * 60 * 1000).toISOString();
 const tableHosts = [
-  host("v10", "Zeta", { version: "1.10.0", ip_addresses: ["100.64.0.10", "fd00::a"], last_seen: minutes(-30) }),
+  host("v10", "Zeta", { version: "1.10.0", ip_addresses: ["100.64.0.10", "fd00::a"], last_seen: minutes(-30), connected: false, update_available: true }),
   host("v9", "alpha", { version: "1.9.2", ip_addresses: ["100.64.0.9"], last_seen: minutes(-5) }),
   host("v2", "beta 2", { version: null, ip_addresses: ["fd00::2"], last_seen: null, connected: false }),
   host("v11", "beta 10", { version: "1.2.0", ip_addresses: ["10.0.0.200"], last_seen: minutes(-60), platform: "darwin" }),
+  host("blk", "gamma", { version: "1.9.2", ip_addresses: ["100.64.0.2"], is_blocked: true, connected: false }),
 ];
 current = hostsOnly(...tableHosts);
 const table = new Card();
@@ -268,46 +264,62 @@ table.connectedCallback();
 table.hass = hass;
 await flush();
 const ths = () => all(shadow).filter((n) => n.tag === "th");
+const thFor = (key) => ths().find((th) => th.children[0].attrs["data-sort"] === key);
 const sortButton = (key) => all(shadow).find((n) => n.tag === "button" && n.attrs["data-sort"] === key);
 const searchBox = () => all(shadow).find((n) => n.tag === "input");
+const actionChip = () => all(shadow).find((n) => n.tag === "button" && n.attrs.class && n.attrs.class.includes("filter"));
 const countText = () => all(shadow).find((n) => n.attrs && n.attrs.class === "count").text;
+const cellOf = (id, key) => {
+  const index = ths().findIndex((th) => th.children[0].attrs["data-sort"] === key);
+  return all(shadow).find((n) => n.tag === "tr" && n.attrs["data-host-id"] === id).children[index];
+};
 
-// Columns, with the IP address column; first IPv4 on top, IPv6 below in small text.
+// Columns, with Action required after Host and the IP address column.
 assert.deepEqual(
   ths().map((th) => th.children.find((c) => c.tag === "button").children[0].text),
-  ["Host", "Last connected", "Version", "IP address", "Platform / OS"],
+  ["Host", "Action required", "Last connected", "Version", "IP address", "Platform / OS"],
 );
-const ipCell = all(shadow).find((n) => n.tag === "tr" && n.attrs["data-host-id"] === "v10").children[3];
-assert.equal(ipCell.children[0].text, "100.64.0.10");
-assert.equal(ipCell.children[1].attrs.class, "ip6");
-assert.equal(ipCell.children[1].text, "fd00::a");
+assert.equal(cellOf("v10", "ip").children[0].text, "100.64.0.10");
+assert.equal(cellOf("v10", "ip").children[1].attrs.class, "ip6");
+assert.equal(cellOf("v10", "ip").children[1].text, "fd00::a");
 
-// Default: Host ascending, natural order ("beta 2" before "beta 10").
-assert.deepEqual(rowIds(), ["v9", "v2", "v11", "v10"]);
-assert.equal(ths()[0].attrs["aria-sort"], "ascending");
-assert.equal(ths()[1].attrs["aria-sort"], "none");
+// Action required: what needs doing, several joined, empty when nothing.
+assert.equal(cellOf("v10", "action").text, "Offline 30 min · Client update");
+assert.equal(cellOf("v2", "action").text, "Never enrolled");
+assert.equal(cellOf("blk", "action").text, "Blocked");
+assert.equal(cellOf("v9", "action").text, "");
+
+// Default: hosts needing action first (blocked, never enrolled, offline), then by name.
+assert.deepEqual(rowIds(), ["blk", "v2", "v10", "v9", "v11"]);
+assert.equal(thFor("action").attrs["aria-sort"], "descending");
+assert.equal(thFor("host").attrs["aria-sort"], "none");
 assert.equal(sortButton("host").attrs.type, "button");
+
+// Host: natural order ("beta 2" before "beta 10"); a new column starts ascending.
+sortButton("host").fire("click");
+assert.deepEqual(rowIds(), ["v9", "v2", "v11", "blk", "v10"]);
+assert.equal(thFor("host").attrs["aria-sort"], "ascending");
 
 // Version: numeric per part (1.2 < 1.9.2 < 1.10), missing last in both directions.
 sortButton("version").fire("click");
-assert.deepEqual(rowIds(), ["v11", "v9", "v10", "v2"]);
+assert.deepEqual(rowIds(), ["v11", "v9", "blk", "v10", "v2"]);
 sortButton("version").fire("click");
-assert.deepEqual(rowIds(), ["v10", "v9", "v11", "v2"]);
-assert.equal(ths()[2].attrs["aria-sort"], "descending");
+assert.deepEqual(rowIds(), ["v10", "v9", "blk", "v11", "v2"]);
+assert.equal(thFor("version").attrs["aria-sort"], "descending");
 assert.ok(sortButton("version").text.includes("▼"));
 
 // IP: numeric IPv4 octets; IPv6-only after.
 sortButton("ip").fire("click");
-assert.deepEqual(rowIds(), ["v11", "v9", "v10", "v2"]);
+assert.deepEqual(rowIds(), ["v11", "blk", "v9", "v10", "v2"]);
 
 // Last connected ascending: oldest first, never enrolled last.
 sortButton("last_seen").fire("click");
-assert.deepEqual(rowIds(), ["v11", "v10", "v9", "v2"]);
+assert.deepEqual(rowIds(), ["v11", "v10", "v9", "blk", "v2"]);
 
-// Search filters live across name, IPs, version and platform / OS, with a count.
+// Search filters live across name, IPs, version, platform / OS and actions, with a count.
 assert.equal(searchBox().attrs.placeholder, "Search hosts");
-assert.equal(countText(), "4 of 4 hosts");
-for (const [query, ids] of [["100.64", ["v10", "v9"]], ["DARWIN", ["v11"]], ["fd00::2", ["v2"]], ["1.9", ["v9"]]]) {
+assert.equal(countText(), "5 of 5 hosts");
+for (const [query, ids] of [["100.64.0.1", ["v10"]], ["DARWIN", ["v11"]], ["fd00::2", ["v2"]], ["never", ["v2"]]]) {
   searchBox().value = query;
   searchBox().fire("input");
   assert.deepEqual(rowIds(), ids, query);
@@ -315,9 +327,17 @@ for (const [query, ids] of [["100.64", ["v10", "v9"]], ["DARWIN", ["v11"]], ["fd
 searchBox().value = "beta";
 searchBox().fire("input");
 assert.deepEqual(rowIds(), ["v11", "v2"]);
-assert.equal(countText(), "2 of 4 hosts");
+assert.equal(countText(), "2 of 5 hosts");
 
-// Sort and search survive the minute refresh; the box keeps focus and caret.
+// Quick filter: only hosts that need action; combines with the search.
+assert.equal(actionChip().text, "Action required only");
+assert.equal(actionChip().attrs["aria-pressed"], "false");
+actionChip().fire("click");
+assert.equal(actionChip().attrs["aria-pressed"], "true");
+assert.deepEqual(rowIds(), ["v2"]);
+assert.equal(countText(), "1 of 5 hosts");
+
+// Sort, search and filter survive the minute refresh; the box keeps focus and caret.
 const before = searchBox();
 before.focus();
 before.setSelectionRange(2, 2);
@@ -327,8 +347,11 @@ assert.notEqual(after, before);
 assert.equal(shadow.activeElement, after);
 assert.equal(after.value, "beta");
 assert.equal(after.selectionStart, 2);
+assert.deepEqual(rowIds(), ["v2"]);
+assert.equal(actionChip().attrs["aria-pressed"], "true");
+assert.equal(thFor("last_seen").attrs["aria-sort"], "ascending");
+actionChip().fire("click");
 assert.deepEqual(rowIds(), ["v11", "v2"]);
-assert.equal(ths()[1].attrs["aria-sort"], "ascending");
 
 // A focused sort button keeps focus too.
 sortButton("host").focus();
@@ -338,16 +361,17 @@ assert.equal(shadow.activeElement, sortButton("host"));
 // Escape clears the search.
 searchBox().fire("keydown", { key: "Escape" });
 assert.equal(searchBox().value, "");
-assert.equal(rowIds().length, 4);
+assert.equal(rowIds().length, 5);
 
-// Config: initial sort, and no search box when show_search is false.
+// Config: initial sort, and no search box or chip when show_search is false.
 const configured = new Card();
 configured.setConfig({ network_id: "n1", show_map: false, sort: "version", sort_desc: true, show_search: false });
 configured.connectedCallback();
 configured.hass = hass;
 await flush();
-assert.deepEqual(rowIds(), ["v10", "v9", "v11", "v2"]);
+assert.deepEqual(rowIds(), ["v10", "v9", "blk", "v11", "v2"]);
 assert.equal(searchBox(), undefined);
+assert.equal(actionChip(), undefined);
 
 // attention_only defaults to Last connected, oldest first, and has the IP column.
 current = hostsOnly(

@@ -46,12 +46,38 @@ function hostStatus(host) {
 // Host table columns; each key is also a value of the card's `sort` option.
 const COLUMNS = [
   { key: "host", label: "Host" },
+  { key: "action", label: "Action required" },
   { key: "last_seen", label: "Last connected" },
   { key: "version", label: "Version" },
   { key: "ip", label: "IP address" },
   { key: "platform", label: "Platform / OS" },
 ];
 const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Return "45 min", "3 h" or "2 d" for a length of time in milliseconds. */
+function duration(ms) {
+  const minutes = Math.max(0, Math.round(ms / 60000));
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`;
+  return `${Math.round(minutes / 1440)} d`;
+}
+
+/**
+ * Return what a host needs: blocked, never enrolled or offline (with for how
+ * long), and a client update. weight ranks them when sorting by Action required.
+ */
+function actionsOf(host, now) {
+  const actions = [];
+  const status = hostStatus(host);
+  if (status === "blocked") actions.push({ text: "Blocked", weight: 4, age: 0 });
+  if (status === "never") actions.push({ text: "Never enrolled", weight: 3, age: 0 });
+  if (status === "stale") {
+    const age = now - Date.parse(host.last_seen);
+    actions.push({ text: `Offline ${duration(age)}`, weight: 2, age });
+  }
+  if (host.update_available) actions.push({ text: "Client update", weight: 1, age: 0 });
+  return actions;
+}
 
 /** Return a host's first IPv4 overlay address, or null. */
 function ipv4Of(host) {
@@ -75,6 +101,15 @@ function compareNumbers(a, b) {
 /** Per column: the value to sort by (null when missing) and how to compare two. */
 const SORTERS = {
   host: { value: (host) => host.name, compare: COLLATOR.compare },
+  // Most serious action first when descending, then longest offline.
+  action: {
+    value: (host) => {
+      const actions = actionsOf(host, Date.now());
+      if (!actions.length) return null;
+      return [Math.max(...actions.map((a) => a.weight)), Math.max(...actions.map((a) => a.age))];
+    },
+    compare: compareNumbers,
+  },
   last_seen: {
     value: (host) => (host.last_seen ? Date.parse(host.last_seen) : null),
     compare: (a, b) => a - b,
@@ -111,13 +146,18 @@ function sortHosts(hosts, key, desc) {
     .map((entry) => entry.host);
 }
 
-/** Whether a host matches a search across its name, IPs, version and platform / OS. */
-function matchesSearch(host, query) {
+/** Whether a host matches a search across name, IPs, version, platform / OS and actions. */
+function matchesSearch(host, query, now) {
   if (!query) return true;
   const needle = query.toLowerCase();
-  return [host.name, ...(host.ip_addresses || []), host.version, host.platform, host.os].some(
-    (value) => value && String(value).toLowerCase().includes(needle),
-  );
+  return [
+    host.name,
+    ...(host.ip_addresses || []),
+    host.version,
+    host.platform,
+    host.os,
+    ...actionsOf(host, now).map((action) => action.text),
+  ].some((value) => value && String(value).toLowerCase().includes(needle));
 }
 
 /** Sort hosts by name, case-insensitively. */
@@ -271,6 +311,9 @@ const STYLE = `
   .arrow { font-size: 0.8em; min-width: 1em; }
   .search { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
   .search input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
+  .chip.filter { border: 1px solid var(--divider-color); font: inherit; font-size: 0.85em; cursor: pointer; white-space: nowrap; }
+  .chip.filter.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color); }
+  td.action { color: var(--warning-color); }
   .count { font-size: 0.85em; color: var(--secondary-text-color); white-space: nowrap; }
   .banner { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--warning-color); color: var(--text-primary-color); }
   .stale-data .node, .stale-data .dot, .stale-data .link { filter: grayscale(1); opacity: 0.5; }
@@ -293,6 +336,7 @@ class DefinedNetworkingCard extends HTMLElement {
     // Table state that must survive the minute re-render: sort, and search per network.
     this._sort = { key: "host", desc: false };
     this._searches = new Map();
+    this._actionOnly = new Map();
   }
 
   setConfig(config) {
@@ -321,11 +365,10 @@ class DefinedNetworkingCard extends HTMLElement {
       show_search: true,
       ...config,
     };
-    // The attention list starts with the hosts that have been away longest.
-    this._sort = {
-      key: config.sort || (this._config.attention_only ? "last_seen" : "host"),
-      desc: Boolean(config.sort_desc),
-    };
+    // Hosts needing action come first; the attention list starts with the hosts
+    // that have been away longest.
+    const key = config.sort || (this._config.attention_only ? "last_seen" : "action");
+    this._sort = { key, desc: config.sort_desc ?? key === "action" };
     this._render();
   }
 
@@ -638,8 +681,12 @@ class DefinedNetworkingCard extends HTMLElement {
     const now = Date.now();
     const language = this._language();
     const query = this._searches.get(network.id) || "";
+    const actionOnly = Boolean(this._actionOnly.get(network.id));
     const shown = sortHosts(
-      hosts.filter((host) => matchesSearch(host, query)),
+      hosts.filter(
+        (host) =>
+          matchesSearch(host, query, now) && (!actionOnly || actionsOf(host, now).length),
+      ),
       this._sort.key,
       this._sort.desc,
     );
@@ -651,10 +698,10 @@ class DefinedNetworkingCard extends HTMLElement {
     }
     const table = h("table", {}, [h("thead", {}, [this._renderHeader(network)]), body]);
     if (!this._config.show_search) return [table];
-    return [this._renderSearch(network, query, shown.length, hosts.length), table];
+    return [this._renderSearch(network, query, actionOnly, shown.length, hosts.length), table];
   }
 
-  _renderSearch(network, query, shown, total) {
+  _renderSearch(network, query, actionOnly, shown, total) {
     const input = h("input", {
       type: "search",
       placeholder: "Search hosts",
@@ -673,8 +720,25 @@ class DefinedNetworkingCard extends HTMLElement {
       this._render();
     });
     this._focusables.set(`search:${network.id}`, input);
+    const chipKey = `actiononly:${network.id}`;
+    const chip = h(
+      "button",
+      {
+        type: "button",
+        class: `chip filter${actionOnly ? " on" : ""}`,
+        "aria-pressed": String(actionOnly),
+        "data-focus": chipKey,
+      },
+      ["Action required only"],
+    );
+    chip.addEventListener("click", () => {
+      this._actionOnly.set(network.id, !actionOnly);
+      this._render();
+    });
+    this._focusables.set(chipKey, chip);
     return h("div", { class: "search" }, [
       input,
+      chip,
       h("span", { class: "count", role: "status" }, [`${shown} of ${total} hosts`]),
     ]);
   }
@@ -693,7 +757,8 @@ class DefinedNetworkingCard extends HTMLElement {
           ]),
         ]);
         button.addEventListener("click", () => {
-          this._sort = { key, desc: active ? !this._sort.desc : false };
+          // A new column starts in its natural order: action-needing hosts first.
+          this._sort = { key, desc: active ? !this._sort.desc : key === "action" };
           this._render();
         });
         this._focusables.set(focusKey, button);
@@ -727,8 +792,10 @@ class DefinedNetworkingCard extends HTMLElement {
     ]);
     const platform = platformOf(host);
 
+    const actions = actionsOf(host, now).map((action) => action.text);
     const row = h("tr", { "data-host-id": host.id, "data-focus": `row:${host.id}` }, [
       nameCell,
+      h("td", { class: "action" }, [actions.join(" · ")]),
       h(
         "td",
         { title: host.last_seen ? new Date(host.last_seen).toLocaleString(language) : null },
@@ -869,8 +936,8 @@ class DefinedNetworkingDashboardStrategy extends HTMLElement {
           ],
     };
 
-    // One section spanning the whole view, so the map, the attention list and the
-    // host table stack at the same width instead of sitting side by side.
+    // One section spanning the whole view, so the map and the host table stack at
+    // the same width instead of sitting side by side.
     const full = (card) => ({ ...card, grid_options: { columns: "full" } });
     const networkViews = networks.map((network) => ({
       title: network.name,
@@ -884,10 +951,8 @@ class DefinedNetworkingDashboardStrategy extends HTMLElement {
           cards: [
             heading(network),
             mapCard(network, { show_table: false }),
-            { type: "heading", heading: "Needs attention", heading_style: "title" },
-            // Live: the card recomputes the list on every refresh.
-            mapCard(network, { attention_only: true, show_map: false }),
-            { type: "heading", heading: "All hosts", heading_style: "title" },
+            // One table of all hosts; its Action required column and filter replace
+            // a separate attention list.
             mapCard(network, { show_map: false }),
           ].map(full),
         },
