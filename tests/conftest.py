@@ -19,6 +19,20 @@ def load_fixture_json(name: str) -> dict[str, Any]:
     return json.loads((FIXTURES / name).read_text())
 
 
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Ignore the NotAppKeyWarning Home Assistant's own http component raises.
+
+    The integration depends on http, whose aiohttp app stores plain string keys.
+    A test mark is needed because it outranks a command-line ``-W error``.
+    """
+    for item in items:
+        item.add_marker(
+            pytest.mark.filterwarnings(
+                "ignore::aiohttp.web_exceptions.NotAppKeyWarning"
+            )
+        )
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Load custom_components in every test."""
@@ -40,3 +54,53 @@ def api_networks() -> dict[str, Any]:
 def api_hosts() -> dict[str, Any]:
     """Return the GET /v2/hosts response body."""
     return load_fixture_json("hosts.json")
+
+
+API_KEY = "dnkey-test-secret"
+WHOAMI_URL = "https://api.defined.net/v2/whoami"
+HOSTS_URL = "https://api.defined.net/v2/hosts"
+NETWORKS_URL = "https://api.defined.net/v2/networks"
+
+
+def mock_api(
+    aioclient_mock,
+    whoami: dict[str, Any],
+    networks: dict[str, Any],
+    hosts: dict[str, Any],
+) -> None:
+    """Register the three API endpoints on the aiohttp client mock."""
+    aioclient_mock.get(WHOAMI_URL, json=whoami)
+    aioclient_mock.get(NETWORKS_URL, params={"pageSize": "500"}, json=networks)
+    aioclient_mock.get(HOSTS_URL, params={"pageSize": "500"}, json=hosts)
+
+
+@pytest.fixture
+def api(aioclient_mock, api_whoami, api_networks, api_hosts):
+    """Serve the fixture responses for every API endpoint."""
+    mock_api(aioclient_mock, api_whoami, api_networks, api_hosts)
+    return aioclient_mock
+
+
+@pytest.fixture
+def config_entry(hass):
+    """Return a config entry for the fixture organization, added to hass."""
+    from homeassistant.const import CONF_API_KEY
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.defined_networking.const import DOMAIN
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test Org",
+        unique_id="org-test",
+        data={CONF_API_KEY: API_KEY},
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+@pytest.fixture
+def frozen_now(freezer):
+    """Freeze time at the instant the host fixtures were captured."""
+    freezer.move_to("2026-12-12T20:30:00Z")
+    return freezer

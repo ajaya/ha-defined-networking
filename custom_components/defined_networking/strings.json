@@ -5,6 +5,28 @@
         "description": "Enter a Defined Networking API key with the `hosts:list` and `networks:list` scopes.",
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "Created in the Defined Networking admin panel under API Keys. Read-only scopes are enough."
+        }
+      },
+      "reauth_confirm": {
+        "title": "[%key:common::config_flow::title::reauth%]",
+        "description": "The API key for {name} was rejected. Enter a new key for the same organization with the `hosts:list` and `networks:list` scopes.",
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "Created in the Defined Networking admin panel under API Keys. Read-only scopes are enough."
+        }
+      },
+      "reconfigure": {
+        "description": "Enter a new API key for {name}. It must belong to the same organization and have the `hosts:list` and `networks:list` scopes.",
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "Created in the Defined Networking admin panel under API Keys. Read-only scopes are enough."
         }
       }
     },
@@ -14,7 +36,24 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]",
+      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
+      "wrong_account": "This API key belongs to a different Defined Networking organization."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "stale_minutes": "Stale after (minutes)",
+          "networks": "Networks"
+        },
+        "data_description": {
+          "stale_minutes": "A host counts as connected if it checked in with Defined Networking within this many minutes.",
+          "networks": "Only show hosts in these networks. Leave empty to show every network."
+        }
+      }
     }
   }
 }
