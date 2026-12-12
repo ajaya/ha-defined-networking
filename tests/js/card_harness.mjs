@@ -437,6 +437,17 @@ assert.deepEqual(
 );
 assert.equal(searchBox().value, "gam");
 
+// A refresh during IME composition leaves the half-composed text alone.
+searchBox().fire("compositionstart");
+searchBox().value = "gamか";
+searchBox().fire("input", { isComposing: true });
+await live._refresh();
+assert.equal(searchBox().value, "gamか");
+searchBox().value = "gam";
+searchBox().fire("compositionend");
+assert.equal(searchBox().value, "gam");
+assert.deepEqual(rowIds(), ["blk"]);
+
 // Focus fallback: a focused row that is filtered out hands focus to the search box.
 searchBox().value = "";
 searchBox().fire("input");

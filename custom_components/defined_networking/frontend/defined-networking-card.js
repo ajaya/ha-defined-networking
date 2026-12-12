@@ -813,7 +813,15 @@ class DefinedNetworkingCard extends HTMLElement {
       input.addEventListener("input", (event) => {
         if (!event.isComposing) search();
       });
-      input.addEventListener("compositionend", search);
+      // While an IME composes, the box holds text the user has not finished; a
+      // refresh must not overwrite it with the stored query.
+      input.addEventListener("compositionstart", () => {
+        parts.bar.composing = true;
+      });
+      input.addEventListener("compositionend", () => {
+        parts.bar.composing = false;
+        search();
+      });
       input.addEventListener("keydown", (event) => {
         if (event.key !== "Escape" || !input.value) return;
         event.preventDefault();
@@ -829,12 +837,19 @@ class DefinedNetworkingCard extends HTMLElement {
         this._fillTable(id);
       });
       const count = h("span", { class: "count", role: "status" });
-      parts.bar = { id, input, chip, count, element: h("div", { class: "search" }, [input, chip, count]) };
+      parts.bar = {
+        id,
+        input,
+        chip,
+        count,
+        composing: false,
+        element: h("div", { class: "search" }, [input, chip, count]),
+      };
     }
     const { input, chip } = parts.bar;
     input.setAttribute("aria-label", `Search hosts in ${network.name}`);
     const query = this._searches.get(id) || "";
-    if (input.value !== query) input.value = query;
+    if (!parts.bar.composing && input.value !== query) input.value = query;
     this._updateChip(parts.bar);
     this._focusables.set(`search:${id}`, input);
     this._focusables.set(`actiononly:${id}`, chip);
