@@ -158,7 +158,12 @@ class DefinedOptionsFlow(OptionsFlowWithReload):
             )
 
         options = self.config_entry.options
-        selected: list[str] = options.get(CONF_NETWORKS, [])
+        offered = self._network_options(options.get(CONF_NETWORKS, []))
+        offered_ids = {option["value"] for option in offered}
+        # Pre-select only networks still offered; a gone one would fail validation.
+        selected = [
+            net_id for net_id in options.get(CONF_NETWORKS, []) if net_id in offered_ids
+        ]
         schema = vol.Schema(
             {
                 vol.Required(
@@ -174,9 +179,7 @@ class DefinedOptionsFlow(OptionsFlowWithReload):
                     )
                 ),
                 vol.Optional(CONF_NETWORKS, default=selected): SelectSelector(
-                    SelectSelectorConfig(
-                        options=self._network_options(selected), multiple=True
-                    )
+                    SelectSelectorConfig(options=offered, multiple=True)
                 ),
             }
         )

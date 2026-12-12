@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import websocket_api
@@ -23,6 +24,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_topology)
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/topology",
@@ -35,7 +37,10 @@ def ws_topology(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return the visible networks and hosts of one or every loaded entry."""
+    """Return the visible networks and hosts of one or every loaded entry.
+
+    Admin only: the payload carries network CIDRs and host details.
+    """
     entries: list[DefinedConfigEntry]
     if (entry_id := msg.get("entry_id")) is not None:
         entry = hass.config_entries.async_get_entry(entry_id)
@@ -72,8 +77,13 @@ def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
 
     networks: dict[str, dict[str, Any]] = {}
     hosts: dict[str, dict[str, Any]] = {}
+    stale = False
+    successes: list[datetime] = []
     for entry in entries:
         coordinator = entry.runtime_data.coordinator
+        stale = stale or not coordinator.last_update_success
+        if coordinator.last_success is not None:
+            successes.append(coordinator.last_success)
         for network in coordinator.visible_networks():
             networks.setdefault(
                 network.id,
@@ -91,7 +101,6 @@ def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
                     "id": host.id,
                     "name": host.name,
                     "network_id": host.network_id,
-                    "ip": host.ip_addresses[0] if host.ip_addresses else None,
                     "is_lighthouse": host.is_lighthouse,
                     "is_relay": host.is_relay,
                     "is_blocked": host.is_blocked,
@@ -109,4 +118,8 @@ def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
         "networks": list(networks.values()),
         "hosts": list(hosts.values()),
         "generated_at": dt_util.utcnow().isoformat(),
+        # stale: the last refresh of some entry failed and this is older data;
+        # last_success is the oldest of the entries' last successful refreshes.
+        "stale": stale,
+        "last_success": min(successes).isoformat() if successes else None,
     }

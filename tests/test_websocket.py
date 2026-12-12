@@ -7,7 +7,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.defined_networking.const import DOMAIN
 
-from .conftest import setup_entry
+from .conftest import WHOAMI_URL, setup_entry
 
 
 @pytest.mark.usefixtures("api", "frozen_now")
@@ -24,6 +24,8 @@ async def test_topology_payload(
     assert msg["success"], msg
     result = msg["result"]
     assert result["generated_at"] == "2026-12-12T20:30:00+00:00"
+    assert result["stale"] is False
+    assert result["last_success"] == "2026-12-12T20:30:00+00:00"
 
     registry = dr.async_get(hass)
     net_a = registry.async_get_device_by_identifier(
@@ -53,7 +55,6 @@ async def test_topology_payload(
         "id": "host-alpha-a",
         "name": "alpha",
         "network_id": "net-a",
-        "ip": alpha["ip"],
         "is_lighthouse": False,
         "is_relay": False,
         "is_blocked": False,
@@ -67,7 +68,6 @@ async def test_topology_payload(
             (DOMAIN, "host-alpha-a"), config_entry.entry_id
         ).id,
     }
-    assert isinstance(alpha["ip"], str)
 
     never = hosts["host-never"]
     assert never["last_seen"] is None
@@ -161,3 +161,45 @@ async def test_topology_on_core_without_lookup_by_identifier(
     hosts = {host["id"]: host for host in msg["result"]["hosts"]}
     assert hosts["host-alpha-a"]["device_id"] == expected
     assert all(network["device_id"] for network in msg["result"]["networks"])
+
+
+@pytest.mark.usefixtures("api", "frozen_now")
+async def test_topology_requires_admin(
+    hass: HomeAssistant,
+    hass_ws_client,
+    hass_read_only_access_token: str,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A non-admin user cannot read the topology."""
+    await setup_entry(hass, config_entry)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    await client.send_json_auto_id({"type": "defined_networking/topology"})
+    msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.usefixtures("frozen_now")
+async def test_topology_stale_after_failed_refresh(
+    hass: HomeAssistant,
+    hass_ws_client,
+    config_entry: MockConfigEntry,
+    api,
+) -> None:
+    """After a failed refresh the topology is marked stale with the last success."""
+    coordinator = await setup_entry(hass, config_entry)
+    aioclient_mock = api
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(WHOAMI_URL, status=500)
+    await coordinator.async_refresh()
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "defined_networking/topology"})
+    msg = await client.receive_json()
+
+    assert msg["success"], msg
+    assert msg["result"]["stale"] is True
+    assert msg["result"]["last_success"] == "2026-12-12T20:30:00+00:00"
+    assert len(msg["result"]["hosts"]) == 7

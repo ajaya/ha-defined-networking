@@ -27,6 +27,8 @@ async def test_diagnostics_redacted(
     assert "Test Org" not in text
     for ip in ("100.100.0.1", "100.100.0.10", "100.101.0.10"):
         assert ip not in text
+    for cidr in ("100.100.0.0/22", "100.101.0.0/24"):
+        assert cidr not in text
     for name in ("alpha", "lighthouse-a", "never", "blocked", "Network A"):
         assert f'"{name}"' not in text
 
@@ -37,3 +39,5 @@ async def test_diagnostics_redacted(
     assert hosts["host-alpha-a"]["name"] == "**REDACTED**"
     assert hosts["host-alpha-a"]["ip_addresses"] == "**REDACTED**"
     assert hosts["host-alpha-a"]["version"] == "1.1.0"
+    assert result["snapshot"]["networks"]["net-a"]["cidrs"] == "**REDACTED**"
+    assert result["snapshot"]["org"]["name"] == "**REDACTED**"

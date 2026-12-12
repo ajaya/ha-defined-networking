@@ -176,15 +176,27 @@ async def test_is_connected_uses_stale_minutes_option(
 
 
 @pytest.mark.usefixtures("api", "frozen_now")
-async def test_future_last_seen_connected(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("ahead", "connected"),
+    [
+        (timedelta(minutes=1), True),
+        (timedelta(minutes=5), True),
+        (timedelta(minutes=6), False),
+        (timedelta(hours=2), False),
+    ],
+)
+async def test_future_last_seen_within_window(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    ahead: timedelta,
+    connected: bool,
 ) -> None:
-    """A host whose lastSeenAt is ahead of now (clock skew) counts as connected."""
+    """A lastSeenAt ahead of now counts as connected only within stale_minutes."""
     coordinator = await _setup(hass, config_entry)
     alpha = coordinator.data.hosts["host-alpha-a"]
-    future = replace(alpha, last_seen=dt_util.utcnow() + timedelta(hours=2))
+    future = replace(alpha, last_seen=dt_util.utcnow() + ahead)
 
-    assert coordinator.is_connected(future) is True
+    assert coordinator.is_connected(future) is connected
 
 
 @pytest.mark.usefixtures("api")
@@ -219,17 +231,44 @@ async def test_visible_hosts_filtered_by_networks(
 
 
 @pytest.mark.usefixtures("api")
-async def test_visible_hosts_fallback_when_selected_networks_gone(
+async def test_selected_networks_all_gone_shows_none(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """If no selected network exists any more, every host is visible again."""
+    """If no selected network exists any more, no network or host is shown."""
     hass.config_entries.async_update_entry(
         config_entry, options={CONF_STALE_MINUTES: 5, CONF_NETWORKS: ["net-gone"]}
     )
     coordinator = await _setup(hass, config_entry)
 
-    assert len(coordinator.visible_hosts()) == 7
-    assert {n.id for n in coordinator.visible_networks()} == {"net-a", "net-b"}
+    assert coordinator.visible_hosts() == []
+    assert coordinator.visible_networks() == []
+    assert hass.states.async_all("sensor") == []
+    assert hass.states.async_all("binary_sensor") == []
+
+
+@pytest.mark.usefixtures("api")
+async def test_selected_networks_all_gone_warns_once(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The gone-selection warning is logged once, not on every lookup."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_STALE_MINUTES: 5, CONF_NETWORKS: ["net-gone"]}
+    )
+    await _setup(hass, config_entry)
+    coordinator = config_entry.runtime_data.coordinator
+    coordinator.visible_hosts()
+    coordinator.visible_networks()
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelname == "WARNING" and "net-gone" in record.getMessage()
+    ]
+    assert len(warnings) == 1
 
 
 @pytest.mark.usefixtures("api")

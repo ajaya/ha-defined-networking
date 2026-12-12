@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 
 from . import DefinedConfigEntry
 
-TO_REDACT = {CONF_API_KEY, "ip_addresses", "name", "organization"}
+TO_REDACT = {CONF_API_KEY, "cidrs", "ip_addresses", "name"}
 
 
 def _hash(value: str) -> str:

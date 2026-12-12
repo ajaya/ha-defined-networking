@@ -251,6 +251,31 @@ async def test_options_flow(hass: HomeAssistant, config_entry: MockConfigEntry) 
     assert {h.network_id for h in coordinator.visible_hosts()} == {"net-b"}
 
 
+@pytest.mark.usefixtures("api")
+async def test_options_flow_drops_gone_networks_from_default(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """A saved network that is gone is not pre-selected and cannot block saving."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={CONF_STALE_MINUTES: 5, CONF_NETWORKS: ["net-gone", "net-a"]},
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    key = next(k for k in result["data_schema"].schema if k == CONF_NETWORKS)
+    assert key.default() == ["net-a"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_STALE_MINUTES: 5}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_NETWORKS] == ["net-a"]
+
+
 async def test_options_flow_rejects_out_of_range(
     hass: HomeAssistant, config_entry: MockConfigEntry, api
 ) -> None:
