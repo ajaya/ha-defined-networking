@@ -1,6 +1,10 @@
 """Tests for the network-map card, its Lovelace resource and the dashboard strategy."""
 
 from http import HTTPStatus
+from pathlib import Path
+import re
+import shutil
+import subprocess
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_API_KEY
@@ -16,6 +20,7 @@ from .conftest import API_KEY, INTEGRATION_DIR, setup_entry
 CARD_URL = "/defined_networking/defined-networking-card.js"
 RESOURCE_URL = f"{CARD_URL}?v=0.1.0"
 CARD_SOURCE = INTEGRATION_DIR / "frontend" / "defined-networking-card.js"
+HARNESS = Path(__file__).parent / "js" / "card_harness.mjs"
 
 
 def _resources(hass: HomeAssistant) -> list[dict]:
@@ -55,10 +60,24 @@ async def test_strategy_registered(
 
     body = await (await client.get(CARD_URL)).text()
 
-    assert "ll-strategy-dashboard-defined-networking" in body
-    assert "customStrategies" in body
-    assert 'strategyType: "dashboard"' in body
-    assert "customCards" in body
+    assert "customElements.define(STRATEGY_ELEMENT" in body
+    assert 'STRATEGY_ELEMENT = "ll-strategy-dashboard-defined-networking"' in body
+    assert "static noEditor = true;" in body
+    assert "static async generate(config, hass)" in body
+    assert (
+        "window.customStrategies.push({\n"
+        '    type: "defined-networking",\n'
+        '    strategyType: "dashboard",\n'
+        '    name: "Defined Networking",\n'
+        '    description: "Hosts, last connected and client versions for every'
+        ' Defined network",\n'
+        "    documentationURL: DOCUMENTATION_URL,\n"
+        "  });"
+    ) in body
+    assert (
+        'DOCUMENTATION_URL = "https://github.com/ajaya/ha-defined-networking"' in body
+    )
+    assert "window.customCards.push(" in body
 
 
 def test_card_never_parses_markup() -> None:
@@ -66,7 +85,24 @@ def test_card_never_parses_markup() -> None:
     source = CARD_SOURCE.read_text()
     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
         assert sink not in source, sink
-    assert "import " not in source.replace("// import", "")
+    assert not re.search(r"^\s*import\s", source, re.MULTILINE)
+    assert "import(" not in source
+
+
+def test_card_harness() -> None:
+    """The card and strategy behave in a stub DOM (map fit, focus, filters)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, str(HARNESS), str(CARD_SOURCE)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "card harness: ok" in result.stdout
 
 
 @pytest.mark.usefixtures("api")

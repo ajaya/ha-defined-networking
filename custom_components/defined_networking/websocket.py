@@ -59,10 +59,15 @@ def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
     """Build the topology payload of the given loaded entries."""
     registry = dr.async_get(hass)
 
+    # Cores before identifiers became per-entry lack async_get_device_by_identifier;
+    # newer ones deprecate async_get_device.
+    by_identifier = getattr(registry, "async_get_device_by_identifier", None)
+
     def device_id(entry: DefinedConfigEntry, object_id: str) -> str | None:
-        device = registry.async_get_device_by_identifier(
-            (DOMAIN, object_id), entry.entry_id
-        )
+        if by_identifier is not None:
+            device = by_identifier((DOMAIN, object_id), entry.entry_id)
+        else:
+            device = registry.async_get_device(identifiers={(DOMAIN, object_id)})
         return device.id if device else None
 
     networks: dict[str, dict[str, Any]] = {}

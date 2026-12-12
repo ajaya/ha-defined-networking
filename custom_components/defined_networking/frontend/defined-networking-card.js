@@ -13,6 +13,10 @@ const TOPOLOGY_COMMAND = "defined_networking/topology";
 const PLATFORM = "defined_networking";
 const REFRESH_MS = 60 * 1000;
 const SVG_NS = "http://www.w3.org/2000/svg";
+// Map label geometry: gap between a ring node and its label, and the width of one
+// character as a fraction of the font size (generous for proportional fonts).
+const LABEL_OFFSET = 12;
+const CHAR_WIDTH = 0.62;
 
 const STATUS_LABELS = {
   connected: "Connected",
@@ -95,7 +99,7 @@ const STYLE = `
   .subtitle { font-size: 0.85em; color: var(--secondary-text-color); margin: 2px 0 8px; }
   .message { color: var(--secondary-text-color); }
   .error { color: var(--error-color); }
-  svg.map { display: block; width: 100%; max-width: 480px; margin: 0 auto; height: auto; }
+  svg.map { display: block; width: 100%; max-width: 600px; margin: 0 auto; height: auto; }
   svg.map text { fill: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
   .link { stroke-width: 1.5; }
   .link.connected { stroke: var(--success-color); }
@@ -147,6 +151,9 @@ class DefinedNetworkingCard extends HTMLElement {
     if (config.network !== undefined && typeof config.network !== "string") {
       throw new Error("network must be the name of a network");
     }
+    if (config.network_id !== undefined && typeof config.network_id !== "string") {
+      throw new Error("network_id must be the id of a network");
+    }
     for (const key of ["show_table", "show_map"]) {
       if (config[key] !== undefined && typeof config[key] !== "boolean") {
         throw new Error(`${key} must be true or false`);
@@ -170,7 +177,7 @@ class DefinedNetworkingCard extends HTMLElement {
   connectedCallback() {
     this._watchConnection();
     if (!this._timer) {
-      this._timer = window.setInterval(() => this._refresh(), REFRESH_MS);
+      this._timer = window.setInterval(() => this._tick(), REFRESH_MS);
     }
     if (this._hass) this._refresh();
   }
@@ -206,6 +213,12 @@ class DefinedNetworkingCard extends HTMLElement {
     if (this._connection) this._connection.addEventListener("ready", this._onReady);
   }
 
+  /** Move the relative times on now, whether or not the fetch that follows works. */
+  _tick() {
+    this._render();
+    this._refresh();
+  }
+
   async _refresh() {
     if (!this._hass || this._loading) return;
     this._loading = true;
@@ -217,13 +230,15 @@ class DefinedNetworkingCard extends HTMLElement {
     } finally {
       this._loading = false;
     }
-    // Rendering after every refresh also moves the relative times on.
     this._render();
   }
 
   _networks() {
     if (!this._topology || !this._config) return [];
     const networks = [...this._topology.networks].sort(byName);
+    if (this._config.network_id) {
+      return networks.filter((network) => network.id === this._config.network_id);
+    }
     if (!this._config.network) return networks;
     return networks.filter((network) => network.name === this._config.network);
   }
@@ -234,6 +249,10 @@ class DefinedNetworkingCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
+    // Keep keyboard focus on the same host row across re-renders.
+    const focused = this.shadowRoot.activeElement;
+    const focusedHost = focused && focused.getAttribute && focused.getAttribute("data-host-id");
+    this._rows = new Map();
     const card = h("ha-card");
     if (this._error) {
       card.append(h("p", { class: "error" }, [`Defined Networking: ${this._error}`]));
@@ -242,7 +261,9 @@ class DefinedNetworkingCard extends HTMLElement {
     } else {
       const networks = this._networks();
       if (!networks.length) {
-        const text = this._config.network
+        const text = this._config.network_id
+          ? "This Defined Networking network is not available."
+          : this._config.network
           ? `No Defined Networking network named “${this._config.network}”.`
           : "No Defined Networking networks.";
         card.append(h("p", { class: "message" }, [text]));
@@ -250,6 +271,8 @@ class DefinedNetworkingCard extends HTMLElement {
       for (const network of networks) card.append(this._renderNetwork(network));
     }
     this.shadowRoot.replaceChildren(h("style", {}, [STYLE]), card);
+    const row = focusedHost && this._rows.get(focusedHost);
+    if (row) row.focus();
   }
 
   _renderNetwork(network) {
@@ -259,20 +282,29 @@ class DefinedNetworkingCard extends HTMLElement {
       h("p", { class: "subtitle" }, ["Status from the Defined Networking API"]),
     ]);
     if (this._config.show_map) {
-      section.append(this._renderMap(network, hosts), this._renderLegend());
+      section.append(this._renderMap(network, hosts), this._renderLegend(hosts));
     }
     if (this._config.show_table) section.append(this._renderTable(hosts));
     return section;
   }
 
-  _renderLegend() {
-    return h(
+  _renderLegend(hosts) {
+    const legend = h(
       "div",
       { class: "legend" },
       Object.entries(STATUS_LABELS).map(([status, label]) =>
         h("span", {}, [h("i", { class: `dot ${status}` }), label]),
       ),
     );
+    // Several lighthouses share the centre, so their names go here, not on the map.
+    const lighthouses = hosts.filter((host) => host.is_lighthouse).sort(byName);
+    if (lighthouses.length < 2) return legend;
+    return h("div", {}, [
+      legend,
+      h("div", { class: "legend lighthouses" }, [
+        `Lighthouses: ${lighthouses.map((host) => host.name).join(", ")}`,
+      ]),
+    ]);
   }
 
   _renderMap(network, hosts) {
@@ -283,10 +315,16 @@ class DefinedNetworkingCard extends HTMLElement {
     const others = hosts.filter((host) => !host.is_lighthouse).sort(byName);
     const fontSize = others.length > 16 ? 8 : 10;
     const maxLabel = others.length > 16 ? 12 : 16;
+    // Widen the view so the longest label at 3 or 9 o'clock fits on either side.
+    const longest = Math.max(0, ...others.map((host) => shorten(host.name, maxLabel).length));
+    const extent = Math.max(
+      centre,
+      Math.ceil(ring + LABEL_OFFSET + longest * fontSize * CHAR_WIDTH + 4),
+    );
 
     const svg = s("svg", {
       class: "map",
-      viewBox: `0 0 ${size} ${size}`,
+      viewBox: `${centre - extent} 0 ${2 * extent} ${size}`,
       role: "img",
       "aria-label": `Map of ${network.name}`,
     });
@@ -324,8 +362,8 @@ class DefinedNetworkingCard extends HTMLElement {
       }
       const cos = Math.cos(angle);
       const anchor = Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end";
-      const labelX = centre + (ring + 12) * cos;
-      const labelY = centre + (ring + 12) * Math.sin(angle) + fontSize / 3;
+      const labelX = centre + (ring + LABEL_OFFSET) * cos;
+      const labelY = centre + (ring + LABEL_OFFSET) * Math.sin(angle) + fontSize / 3;
       nodes.append(
         this._node(host, x, y, 7),
         s(
@@ -337,8 +375,9 @@ class DefinedNetworkingCard extends HTMLElement {
     });
 
     for (const hub of hubs) {
+      nodes.append(this._node(hub.host, hub.x, hub.y, 11));
+      if (hubs.length > 1) continue; // named in the legend instead
       nodes.append(
-        this._node(hub.host, hub.x, hub.y, 11),
         s(
           "text",
           {
@@ -400,7 +439,7 @@ class DefinedNetworkingCard extends HTMLElement {
       }
       const platform = [host.platform, host.os].filter(Boolean).join(" · ");
 
-      const row = h("tr", {}, [
+      const row = h("tr", { "data-host-id": host.id }, [
         nameCell,
         h(
           "td",
@@ -423,6 +462,7 @@ class DefinedNetworkingCard extends HTMLElement {
           }
         });
       }
+      this._rows.set(host.id, row);
       body.append(row);
     }
     if (!sorted.length) {
@@ -521,6 +561,7 @@ class DefinedNetworkingDashboardStrategy extends HTMLElement {
     const mapCard = (network, extra) => ({
       type: `custom:${CARD_TYPE}`,
       network: network.name,
+      network_id: network.id,
       ...extra,
     });
 

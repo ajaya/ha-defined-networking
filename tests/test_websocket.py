@@ -133,3 +133,31 @@ async def test_topology_without_entries(hass: HomeAssistant, hass_ws_client) -> 
     assert msg["success"], msg
     assert msg["result"]["networks"] == []
     assert msg["result"]["hosts"] == []
+
+
+@pytest.mark.usefixtures("api", "frozen_now")
+async def test_topology_on_core_without_lookup_by_identifier(
+    hass: HomeAssistant,
+    hass_ws_client,
+    config_entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Older cores without async_get_device_by_identifier use async_get_device."""
+    await setup_entry(hass, config_entry)
+    registry = dr.async_get(hass)
+    expected = registry.async_get_device_by_identifier(
+        (DOMAIN, "host-alpha-a"), config_entry.entry_id
+    ).id
+
+    # Emulate the older core: no per-entry lookup, and no deprecation report.
+    monkeypatch.delattr(dr.DeviceRegistry, "async_get_device_by_identifier")
+    monkeypatch.setattr(dr, "report_usage", lambda *args, **kwargs: None)
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "defined_networking/topology"})
+    msg = await client.receive_json()
+
+    assert msg["success"], msg
+    hosts = {host["id"]: host for host in msg["result"]["hosts"]}
+    assert hosts["host-alpha-a"]["device_id"] == expected
+    assert all(network["device_id"] for network in msg["result"]["networks"])
