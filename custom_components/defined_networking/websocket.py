@@ -1,0 +1,107 @@
+"""Websocket command that feeds the network-map card and the dashboard strategy."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
+import voluptuous as vol
+
+from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from . import DefinedConfigEntry
+
+
+@callback
+def async_setup_websocket(hass: HomeAssistant) -> None:
+    """Register the websocket commands."""
+    websocket_api.async_register_command(hass, ws_topology)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/topology",
+        vol.Optional("entry_id"): str,
+    }
+)
+@callback
+def ws_topology(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return the visible networks and hosts of one or every loaded entry."""
+    entries: list[DefinedConfigEntry]
+    if (entry_id := msg.get("entry_id")) is not None:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if (
+            entry is None
+            or entry.domain != DOMAIN
+            or entry.state is not ConfigEntryState.LOADED
+        ):
+            connection.send_error(
+                msg["id"], websocket_api.ERR_NOT_FOUND, "Config entry not found"
+            )
+            return
+        entries = [entry]
+    else:
+        entries = hass.config_entries.async_loaded_entries(DOMAIN)
+
+    connection.send_result(msg["id"], _topology(hass, entries))
+
+
+def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
+    """Build the topology payload of the given loaded entries."""
+    registry = dr.async_get(hass)
+
+    def device_id(entry: DefinedConfigEntry, object_id: str) -> str | None:
+        device = registry.async_get_device_by_identifier(
+            (DOMAIN, object_id), entry.entry_id
+        )
+        return device.id if device else None
+
+    networks: dict[str, dict[str, Any]] = {}
+    hosts: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        coordinator = entry.runtime_data.coordinator
+        for network in coordinator.visible_networks():
+            networks.setdefault(
+                network.id,
+                {
+                    "id": network.id,
+                    "name": network.name,
+                    "cidrs": list(network.cidrs),
+                    "device_id": device_id(entry, network.id),
+                },
+            )
+        for host in coordinator.visible_hosts():
+            hosts.setdefault(
+                host.id,
+                {
+                    "id": host.id,
+                    "name": host.name,
+                    "network_id": host.network_id,
+                    "ip": host.ip_addresses[0] if host.ip_addresses else None,
+                    "is_lighthouse": host.is_lighthouse,
+                    "is_relay": host.is_relay,
+                    "is_blocked": host.is_blocked,
+                    "connected": coordinator.is_connected(host),
+                    "last_seen": host.last_seen.isoformat() if host.last_seen else None,
+                    "version": host.version,
+                    "platform": host.platform,
+                    "os": host.os,
+                    "update_available": host.update_available,
+                    "device_id": device_id(entry, host.id),
+                },
+            )
+
+    return {
+        "networks": list(networks.values()),
+        "hosts": list(hosts.values()),
+        "generated_at": dt_util.utcnow().isoformat(),
+    }

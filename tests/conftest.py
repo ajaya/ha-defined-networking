@@ -12,6 +12,9 @@ import pytest
 import custom_components  # noqa: F401
 
 FIXTURES = Path(__file__).parent / "fixtures"
+INTEGRATION_DIR = (
+    Path(__file__).parent.parent / "custom_components" / "defined_networking"
+)
 
 
 def load_fixture_json(name: str) -> dict[str, Any]:

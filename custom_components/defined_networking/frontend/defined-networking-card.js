@@ -1,0 +1,623 @@
+/*
+ * Defined Networking (unofficial) - network-map card and dashboard strategy.
+ *
+ * Vanilla custom elements, no build step and no external modules. Host and
+ * network names are user-controlled, so every string reaches the DOM through
+ * text nodes or attributes, never through markup parsing.
+ */
+
+const CARD_TYPE = "defined-networking-card";
+const STRATEGY_ELEMENT = "ll-strategy-dashboard-defined-networking";
+const DOCUMENTATION_URL = "https://github.com/ajaya/ha-defined-networking";
+const TOPOLOGY_COMMAND = "defined_networking/topology";
+const PLATFORM = "defined_networking";
+const REFRESH_MS = 60 * 1000;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const STATUS_LABELS = {
+  connected: "Connected",
+  stale: "Not connected recently",
+  never: "Never enrolled",
+  blocked: "Blocked",
+};
+
+/** Return a host's status: blocked, connected, never (enrolled) or stale. */
+function hostStatus(host) {
+  if (host.is_blocked) return "blocked";
+  if (host.connected) return "connected";
+  if (!host.last_seen) return "never";
+  return "stale";
+}
+
+/** Sort hosts by name, case-insensitively. */
+function byName(a, b) {
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+}
+
+/** Return "5 minutes ago" style text for an ISO time, or "Never". */
+function relativeTime(iso, now, language) {
+  if (!iso) return "Never";
+  const seconds = Math.round((Date.parse(iso) - now) / 1000);
+  const format = new Intl.RelativeTimeFormat(language || undefined, {
+    numeric: "auto",
+  });
+  const abs = Math.abs(seconds);
+  if (abs < 60) return format.format(0, "second");
+  if (abs < 3600) return format.format(Math.round(seconds / 60), "minute");
+  if (abs < 86400) return format.format(Math.round(seconds / 3600), "hour");
+  return format.format(Math.round(seconds / 86400), "day");
+}
+
+/** Shorten a label for the map; the full name stays in the tooltip and table. */
+function shorten(text, max) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Create an HTML element with attributes and children (strings become text). */
+function h(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value !== undefined && value !== null && value !== false) {
+      node.setAttribute(name, String(value));
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(typeof child === "string" ? document.createTextNode(child) : child);
+  }
+  return node;
+}
+
+/** Create an SVG element with attributes and children (strings become text). */
+function s(tag, attrs = {}, children = []) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value !== undefined && value !== null) node.setAttribute(name, String(value));
+  }
+  for (const child of children) {
+    if (child === null || child === undefined) continue;
+    node.append(typeof child === "string" ? document.createTextNode(child) : child);
+  }
+  return node;
+}
+
+/** Open a Home Assistant frontend path without reloading the page. */
+function navigate(path) {
+  window.history.pushState(null, "", path);
+  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+}
+
+const STYLE = `
+  :host { display: block; }
+  ha-card { padding: 16px; }
+  .network + .network { margin-top: 24px; border-top: 1px solid var(--divider-color); padding-top: 16px; }
+  .title { font-size: 1.2em; font-weight: 500; color: var(--primary-text-color); margin: 0; }
+  .subtitle { font-size: 0.85em; color: var(--secondary-text-color); margin: 2px 0 8px; }
+  .message { color: var(--secondary-text-color); }
+  .error { color: var(--error-color); }
+  svg.map { display: block; width: 100%; max-width: 480px; margin: 0 auto; height: auto; }
+  svg.map text { fill: var(--primary-text-color); font-family: var(--ha-font-family-body, inherit); }
+  .link { stroke-width: 1.5; }
+  .link.connected { stroke: var(--success-color); }
+  .link.down { stroke: var(--divider-color); stroke-dasharray: 4 3; }
+  .node { stroke-width: 2; }
+  .node.connected { fill: var(--success-color); stroke: var(--success-color); }
+  .node.stale { fill: var(--disabled-color); stroke: var(--disabled-color); }
+  .node.never { fill: var(--card-background-color); stroke: var(--secondary-text-color); }
+  .node.blocked { fill: var(--error-color); stroke: var(--error-color); }
+  .node.relay { stroke: var(--primary-text-color); stroke-dasharray: 3 2; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: center; margin: 8px 0; font-size: 0.85em; color: var(--secondary-text-color); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid transparent; box-sizing: border-box; flex: none; }
+  .dot.connected { background: var(--success-color); border-color: var(--success-color); }
+  .dot.stale { background: var(--disabled-color); border-color: var(--disabled-color); }
+  .dot.never { background: var(--card-background-color); border-color: var(--secondary-text-color); }
+  .dot.blocked { background: var(--error-color); border-color: var(--error-color); }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.95em; }
+  th { text-align: left; font-weight: 500; color: var(--secondary-text-color); padding: 6px 8px; border-bottom: 1px solid var(--divider-color); }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--divider-color); color: var(--primary-text-color); vertical-align: middle; }
+  tr.device { cursor: pointer; }
+  tr.device:hover, tr.device:focus-visible { background: var(--secondary-background-color); outline: none; }
+  .name { display: inline-flex; align-items: center; gap: 8px; }
+  .chip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 0.8em; line-height: 1.6; background: var(--secondary-background-color); color: var(--secondary-text-color); }
+  .chip.update { background: var(--warning-color); color: var(--text-primary-color); }
+  .muted { color: var(--secondary-text-color); }
+`;
+
+class DefinedNetworkingCard extends HTMLElement {
+  static getStubConfig() {
+    return { show_table: true };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._topology = null;
+    this._error = null;
+    this._timer = null;
+    this._loading = false;
+    this._connection = null;
+    this._onReady = () => this._refresh();
+  }
+
+  setConfig(config) {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Invalid configuration");
+    }
+    if (config.network !== undefined && typeof config.network !== "string") {
+      throw new Error("network must be the name of a network");
+    }
+    for (const key of ["show_table", "show_map"]) {
+      if (config[key] !== undefined && typeof config[key] !== "boolean") {
+        throw new Error(`${key} must be true or false`);
+      }
+    }
+    this._config = { show_table: true, show_map: true, ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    this._watchConnection();
+    if (first) this._refresh();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  connectedCallback() {
+    this._watchConnection();
+    if (!this._timer) {
+      this._timer = window.setInterval(() => this._refresh(), REFRESH_MS);
+    }
+    if (this._hass) this._refresh();
+  }
+
+  disconnectedCallback() {
+    if (this._timer) {
+      window.clearInterval(this._timer);
+      this._timer = null;
+    }
+    if (this._connection) {
+      this._connection.removeEventListener("ready", this._onReady);
+      this._connection = null;
+    }
+  }
+
+  getCardSize() {
+    const networks = this._networks();
+    if (!networks.length) return 2;
+    let size = 1;
+    for (const network of networks) {
+      if (this._config.show_map) size += 6;
+      if (this._config.show_table) size += 1 + this._hostsOf(network).length / 2;
+    }
+    return Math.ceil(size);
+  }
+
+  /** Re-fetch the topology when Home Assistant's connection comes back. */
+  _watchConnection() {
+    const connection = this._hass && this._hass.connection;
+    if (!this.isConnected || connection === this._connection) return;
+    if (this._connection) this._connection.removeEventListener("ready", this._onReady);
+    this._connection = connection || null;
+    if (this._connection) this._connection.addEventListener("ready", this._onReady);
+  }
+
+  async _refresh() {
+    if (!this._hass || this._loading) return;
+    this._loading = true;
+    try {
+      this._topology = await this._hass.callWS({ type: TOPOLOGY_COMMAND });
+      this._error = null;
+    } catch (err) {
+      this._error = (err && err.message) || "Could not load the topology";
+    } finally {
+      this._loading = false;
+    }
+    // Rendering after every refresh also moves the relative times on.
+    this._render();
+  }
+
+  _networks() {
+    if (!this._topology || !this._config) return [];
+    const networks = [...this._topology.networks].sort(byName);
+    if (!this._config.network) return networks;
+    return networks.filter((network) => network.name === this._config.network);
+  }
+
+  _hostsOf(network) {
+    return this._topology.hosts.filter((host) => host.network_id === network.id);
+  }
+
+  _render() {
+    if (!this._config) return;
+    const card = h("ha-card");
+    if (this._error) {
+      card.append(h("p", { class: "error" }, [`Defined Networking: ${this._error}`]));
+    } else if (!this._topology) {
+      card.append(h("p", { class: "message" }, ["Loading…"]));
+    } else {
+      const networks = this._networks();
+      if (!networks.length) {
+        const text = this._config.network
+          ? `No Defined Networking network named “${this._config.network}”.`
+          : "No Defined Networking networks.";
+        card.append(h("p", { class: "message" }, [text]));
+      }
+      for (const network of networks) card.append(this._renderNetwork(network));
+    }
+    this.shadowRoot.replaceChildren(h("style", {}, [STYLE]), card);
+  }
+
+  _renderNetwork(network) {
+    const hosts = this._hostsOf(network);
+    const section = h("section", { class: "network" }, [
+      h("h2", { class: "title" }, [network.name]),
+      h("p", { class: "subtitle" }, ["Status from the Defined Networking API"]),
+    ]);
+    if (this._config.show_map) {
+      section.append(this._renderMap(network, hosts), this._renderLegend());
+    }
+    if (this._config.show_table) section.append(this._renderTable(hosts));
+    return section;
+  }
+
+  _renderLegend() {
+    return h(
+      "div",
+      { class: "legend" },
+      Object.entries(STATUS_LABELS).map(([status, label]) =>
+        h("span", {}, [h("i", { class: `dot ${status}` }), label]),
+      ),
+    );
+  }
+
+  _renderMap(network, hosts) {
+    const size = 320;
+    const centre = size / 2;
+    const ring = 105;
+    const lighthouses = hosts.filter((host) => host.is_lighthouse).sort(byName);
+    const others = hosts.filter((host) => !host.is_lighthouse).sort(byName);
+    const fontSize = others.length > 16 ? 8 : 10;
+    const maxLabel = others.length > 16 ? 12 : 16;
+
+    const svg = s("svg", {
+      class: "map",
+      viewBox: `0 0 ${size} ${size}`,
+      role: "img",
+      "aria-label": `Map of ${network.name}`,
+    });
+    const links = s("g");
+    const nodes = s("g");
+    svg.append(links, nodes);
+
+    // Lighthouses sit in the centre, on a small circle when there are several.
+    const hubs = lighthouses.map((host, index) => {
+      if (lighthouses.length === 1) return { host, x: centre, y: centre };
+      const angle = (2 * Math.PI * index) / lighthouses.length - Math.PI / 2;
+      return { host, x: centre + 24 * Math.cos(angle), y: centre + 24 * Math.sin(angle) };
+    });
+
+    others.forEach((host, index) => {
+      const angle = (2 * Math.PI * index) / others.length - Math.PI / 2;
+      const x = centre + ring * Math.cos(angle);
+      const y = centre + ring * Math.sin(angle);
+      const status = hostStatus(host);
+      if (hubs.length) {
+        const hub = hubs.reduce((best, candidate) =>
+          Math.hypot(candidate.x - x, candidate.y - y) < Math.hypot(best.x - x, best.y - y)
+            ? candidate
+            : best,
+        );
+        links.append(
+          s("line", {
+            class: `link ${status === "connected" ? "connected" : "down"}`,
+            x1: hub.x,
+            y1: hub.y,
+            x2: x,
+            y2: y,
+          }),
+        );
+      }
+      const cos = Math.cos(angle);
+      const anchor = Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end";
+      const labelX = centre + (ring + 12) * cos;
+      const labelY = centre + (ring + 12) * Math.sin(angle) + fontSize / 3;
+      nodes.append(
+        this._node(host, x, y, 7),
+        s(
+          "text",
+          { x: labelX, y: labelY, "text-anchor": anchor, "font-size": fontSize },
+          [shorten(host.name, maxLabel)],
+        ),
+      );
+    });
+
+    for (const hub of hubs) {
+      nodes.append(
+        this._node(hub.host, hub.x, hub.y, 11),
+        s(
+          "text",
+          {
+            x: hub.x,
+            y: hub.y + 24,
+            "text-anchor": "middle",
+            "font-size": fontSize,
+          },
+          [shorten(hub.host.name, maxLabel)],
+        ),
+      );
+    }
+
+    if (!hosts.length) {
+      svg.append(
+        s("text", { x: centre, y: centre, "text-anchor": "middle", "font-size": 12 }, [
+          "No hosts",
+        ]),
+      );
+    }
+    return svg;
+  }
+
+  _node(host, x, y, radius) {
+    const status = hostStatus(host);
+    const classes = ["node", status];
+    if (host.is_relay && !host.is_lighthouse) classes.push("relay");
+    const role = host.is_lighthouse ? "Lighthouse" : host.is_relay ? "Relay" : "Host";
+    const lastSeen = relativeTime(host.last_seen, Date.now(), this._language());
+    return s("circle", { class: classes.join(" "), cx: x, cy: y, r: radius }, [
+      s("title", {}, [
+        `${host.name} (${role}) – ${STATUS_LABELS[status]}, last connected ${lastSeen}`,
+      ]),
+    ]);
+  }
+
+  _renderTable(hosts) {
+    const now = Date.now();
+    const language = this._language();
+    const sorted = [
+      ...hosts.filter((host) => host.is_lighthouse).sort(byName),
+      ...hosts.filter((host) => !host.is_lighthouse).sort(byName),
+    ];
+    const body = h("tbody");
+    for (const host of sorted) {
+      const status = hostStatus(host);
+      const name = h("span", { class: "name" }, [
+        h("i", { class: `dot ${status}`, title: STATUS_LABELS[status] }),
+        host.name,
+      ]);
+      const nameCell = h("td", {}, [name]);
+      if (host.is_lighthouse) nameCell.append(h("span", { class: "chip" }, ["lighthouse"]));
+      else if (host.is_relay) nameCell.append(h("span", { class: "chip" }, ["relay"]));
+      if (host.is_blocked) nameCell.append(h("span", { class: "chip" }, ["blocked"]));
+
+      const versionCell = h("td", {}, [host.version || "—"]);
+      if (host.update_available) {
+        versionCell.append(h("span", { class: "chip update" }, ["update"]));
+      }
+      const platform = [host.platform, host.os].filter(Boolean).join(" · ");
+
+      const row = h("tr", {}, [
+        nameCell,
+        h(
+          "td",
+          { title: host.last_seen ? new Date(host.last_seen).toLocaleString(language) : null },
+          [relativeTime(host.last_seen, now, language)],
+        ),
+        versionCell,
+        h("td", { class: platform ? null : "muted" }, [platform || "—"]),
+      ]);
+      if (host.device_id) {
+        const path = `/config/devices/device/${encodeURIComponent(host.device_id)}`;
+        row.classList.add("device");
+        row.setAttribute("tabindex", "0");
+        row.setAttribute("role", "link");
+        row.addEventListener("click", () => navigate(path));
+        row.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            navigate(path);
+          }
+        });
+      }
+      body.append(row);
+    }
+    if (!sorted.length) {
+      body.append(h("tr", {}, [h("td", { colspan: 4, class: "muted" }, ["No hosts"])]));
+    }
+    return h("table", {}, [
+      h("thead", {}, [
+        h("tr", {}, [
+          h("th", {}, ["Host"]),
+          h("th", {}, ["Last connected"]),
+          h("th", {}, ["Version"]),
+          h("th", {}, ["Platform / OS"]),
+        ]),
+      ]),
+      body,
+    ]);
+  }
+
+  _language() {
+    return (this._hass && this._hass.locale && this._hass.locale.language) || undefined;
+  }
+}
+
+/** Turn a network name into a view path that is unique among the views. */
+function viewPath(name, used) {
+  const base =
+    name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "network";
+  let path = base;
+  for (let n = 2; used.has(path); n += 1) path = `${base}-${n}`;
+  used.add(path);
+  return path;
+}
+
+/**
+ * Prebuilt dashboard: an Overview of every network and one view per network.
+ * Only built-in cards are used besides the network-map card.
+ */
+class DefinedNetworkingDashboardStrategy extends HTMLElement {
+  static noEditor = true;
+
+  static async generate(config, hass) {
+    let topology;
+    try {
+      topology = await hass.callWS({ type: TOPOLOGY_COMMAND });
+    } catch (err) {
+      return {
+        title: "Defined Networking",
+        views: [
+          {
+            title: "Overview",
+            path: "overview",
+            type: "sections",
+            sections: [
+              {
+                type: "grid",
+                cards: [
+                  {
+                    type: "heading",
+                    heading_style: "subtitle",
+                    heading: `The Defined Networking integration is not loaded (${
+                      (err && err.message) || "unknown error"
+                    }).`,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    // device_id -> { translation_key -> entity_id } for our entities.
+    const entitiesByDevice = new Map();
+    for (const entity of Object.values(hass.entities || {})) {
+      if (entity.platform !== PLATFORM || !entity.device_id || !entity.translation_key) continue;
+      if (!entitiesByDevice.has(entity.device_id)) entitiesByDevice.set(entity.device_id, {});
+      entitiesByDevice.get(entity.device_id)[entity.translation_key] = entity.entity_id;
+    }
+    const entityOf = (deviceId, key) =>
+      (deviceId && entitiesByDevice.get(deviceId) && entitiesByDevice.get(deviceId)[key]) ||
+      null;
+
+    const heading = (network) => ({
+      type: "heading",
+      heading: network.name,
+      heading_style: "title",
+      badges: ["hosts_connected", "hosts_total", "updates_available"]
+        .map((key) => entityOf(network.device_id, key))
+        .filter(Boolean)
+        .map((entity) => ({ type: "entity", entity })),
+    });
+    const mapCard = (network, extra) => ({
+      type: `custom:${CARD_TYPE}`,
+      network: network.name,
+      ...extra,
+    });
+
+    const networks = [...topology.networks].sort(byName);
+    const used = new Set(["overview"]);
+
+    const overview = {
+      title: "Overview",
+      path: "overview",
+      type: "sections",
+      max_columns: 2,
+      sections: networks.length
+        ? networks.map((network) => ({
+            type: "grid",
+            cards: [heading(network), mapCard(network, { show_table: false })],
+          }))
+        : [
+            {
+              type: "grid",
+              cards: [
+                { type: "heading", heading_style: "subtitle", heading: "No Defined Networking networks." },
+              ],
+            },
+          ],
+    };
+
+    const networkViews = networks.map((network) => {
+      const attention = topology.hosts
+        .filter(
+          (host) =>
+            host.network_id === network.id && (!host.connected || host.update_available),
+        )
+        .sort(byName)
+        .map((host) => {
+          const key = host.connected ? "update_available" : "connected";
+          const entity = entityOf(host.device_id, key) || entityOf(host.device_id, "connected");
+          return entity ? { type: "tile", entity, name: host.name } : null;
+        })
+        .filter(Boolean);
+
+      return {
+        title: network.name,
+        path: viewPath(network.name, used),
+        type: "sections",
+        max_columns: 2,
+        sections: [
+          {
+            type: "grid",
+            cards: [heading(network), mapCard(network, { show_table: false })],
+          },
+          {
+            type: "grid",
+            cards: [
+              { type: "heading", heading: "Needs attention", heading_style: "title" },
+              attention.length
+                ? { type: "grid", columns: 2, square: false, cards: attention }
+                : { type: "heading", heading: "Nothing needs attention.", heading_style: "subtitle" },
+            ],
+          },
+          {
+            type: "grid",
+            column_span: 2,
+            cards: [mapCard(network, { show_map: false })],
+          },
+        ],
+      };
+    });
+
+    return { title: "Defined Networking", views: [overview, ...networkViews] };
+  }
+}
+
+if (!customElements.get(CARD_TYPE)) {
+  customElements.define("defined-networking-card", DefinedNetworkingCard);
+}
+if (!customElements.get(STRATEGY_ELEMENT)) {
+  customElements.define(STRATEGY_ELEMENT, DefinedNetworkingDashboardStrategy);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((card) => card.type === CARD_TYPE)) {
+  window.customCards.push({
+    type: CARD_TYPE,
+    name: "Defined Networking map",
+    description:
+      "Map and table of the hosts in your Defined Networking networks: connected, last connected and client version.",
+    documentationURL: DOCUMENTATION_URL,
+  });
+}
+
+window.customStrategies = window.customStrategies || [];
+if (!window.customStrategies.some((strategy) => strategy.type === "defined-networking")) {
+  window.customStrategies.push({
+    type: "defined-networking",
+    strategyType: "dashboard",
+    name: "Defined Networking",
+    description: "Hosts, last connected and client versions for every Defined network",
+    documentationURL: DOCUMENTATION_URL,
+  });
+}

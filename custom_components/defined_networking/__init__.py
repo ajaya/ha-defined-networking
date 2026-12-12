@@ -7,15 +7,20 @@ from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import DefinedClient
 from .const import DOMAIN
 from .coordinator import DefinedCoordinator
 from .entity import host_device_details, network_device_details
+from .frontend import async_setup_frontend
+from .websocket import async_setup_websocket
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type DefinedConfigEntry = ConfigEntry[DefinedRuntimeData]
 
@@ -26,6 +31,13 @@ class DefinedRuntimeData:
 
     client: DefinedClient
     coordinator: DefinedCoordinator
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the topology websocket command and serve the network-map card."""
+    async_setup_websocket(hass)
+    await async_setup_frontend(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DefinedConfigEntry) -> bool:
