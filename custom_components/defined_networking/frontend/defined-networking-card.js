@@ -43,6 +43,83 @@ function hostStatus(host) {
   return "stale";
 }
 
+// Host table columns; each key is also a value of the card's `sort` option.
+const COLUMNS = [
+  { key: "host", label: "Host" },
+  { key: "last_seen", label: "Last connected" },
+  { key: "version", label: "Version" },
+  { key: "ip", label: "IP address" },
+  { key: "platform", label: "Platform / OS" },
+];
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Return a host's first IPv4 overlay address, or null. */
+function ipv4Of(host) {
+  return (host.ip_addresses || []).find((ip) => !ip.includes(":")) || null;
+}
+
+/** Return "platform · OS" for a host, or "" when neither is known. */
+function platformOf(host) {
+  return [host.platform, host.os].filter(Boolean).join(" · ");
+}
+
+/** Compare two lists of numbers part by part (1.9 < 1.10; 1.2 < 1.2.1). */
+function compareNumbers(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? -1) - (b[i] ?? -1);
+    if (diff) return diff;
+  }
+  return 0;
+}
+
+/** Per column: the value to sort by (null when missing) and how to compare two. */
+const SORTERS = {
+  host: { value: (host) => host.name, compare: COLLATOR.compare },
+  last_seen: {
+    value: (host) => (host.last_seen ? Date.parse(host.last_seen) : null),
+    compare: (a, b) => a - b,
+  },
+  version: {
+    value: (host) =>
+      host.version ? host.version.split(/[^0-9]+/).filter(Boolean).map(Number) : null,
+    compare: compareNumbers,
+  },
+  ip: {
+    value: (host) => {
+      const ip = ipv4Of(host);
+      return ip ? ip.split(".").map(Number) : null;
+    },
+    compare: compareNumbers,
+  },
+  platform: { value: (host) => platformOf(host) || null, compare: COLLATOR.compare },
+};
+
+/** Sort hosts by a column; missing values go last either way, ties by name. */
+function sortHosts(hosts, key, desc) {
+  const sorter = SORTERS[key];
+  return hosts
+    .map((host) => ({ host, value: sorter.value(host) }))
+    .sort((a, b) => {
+      if (a.value === null || b.value === null) {
+        if (a.value !== b.value) return a.value === null ? 1 : -1;
+      } else {
+        const diff = sorter.compare(a.value, b.value);
+        if (diff) return desc ? -diff : diff;
+      }
+      return COLLATOR.compare(a.host.name, b.host.name);
+    })
+    .map((entry) => entry.host);
+}
+
+/** Whether a host matches a search across its name, IPs, version and platform / OS. */
+function matchesSearch(host, query) {
+  if (!query) return true;
+  const needle = query.toLowerCase();
+  return [host.name, ...(host.ip_addresses || []), host.version, host.platform, host.os].some(
+    (value) => value && String(value).toLowerCase().includes(needle),
+  );
+}
+
 /** Sort hosts by name, case-insensitively. */
 function byName(a, b) {
   return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
@@ -188,6 +265,13 @@ const STYLE = `
   .chip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 0.8em; line-height: 1.6; background: var(--secondary-background-color); color: var(--secondary-text-color); }
   .chip.update { background: var(--warning-color); color: var(--text-primary-color); }
   .muted { color: var(--secondary-text-color); }
+  .ip6 { font-size: 0.8em; color: var(--secondary-text-color); word-break: break-all; }
+  th button.sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+  th button.sort:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .arrow { font-size: 0.8em; min-width: 1em; }
+  .search { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .search input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
+  .count { font-size: 0.85em; color: var(--secondary-text-color); white-space: nowrap; }
   .banner { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--warning-color); color: var(--text-primary-color); }
   .stale-data .node, .stale-data .dot, .stale-data .link { filter: grayscale(1); opacity: 0.5; }
 `;
@@ -206,6 +290,9 @@ class DefinedNetworkingCard extends HTMLElement {
     this._loading = false;
     this._connection = null;
     this._onReady = () => this._refresh();
+    // Table state that must survive the minute re-render: sort, and search per network.
+    this._sort = { key: "host", desc: false };
+    this._searches = new Map();
   }
 
   setConfig(config) {
@@ -218,12 +305,27 @@ class DefinedNetworkingCard extends HTMLElement {
     if (config.network_id !== undefined && typeof config.network_id !== "string") {
       throw new Error("network_id must be the id of a network");
     }
-    for (const key of ["show_table", "show_map", "attention_only"]) {
+    for (const key of ["show_table", "show_map", "attention_only", "sort_desc", "show_search"]) {
       if (config[key] !== undefined && typeof config[key] !== "boolean") {
         throw new Error(`${key} must be true or false`);
       }
     }
-    this._config = { show_table: true, show_map: true, attention_only: false, ...config };
+    const sortKeys = COLUMNS.map((column) => column.key);
+    if (config.sort !== undefined && !sortKeys.includes(config.sort)) {
+      throw new Error(`sort must be one of: ${sortKeys.join(", ")}`);
+    }
+    this._config = {
+      show_table: true,
+      show_map: true,
+      attention_only: false,
+      show_search: true,
+      ...config,
+    };
+    // The attention list starts with the hosts that have been away longest.
+    this._sort = {
+      key: config.sort || (this._config.attention_only ? "last_seen" : "host"),
+      desc: Boolean(config.sort_desc),
+    };
     this._render();
   }
 
@@ -326,10 +428,15 @@ class DefinedNetworkingCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
-    // Keep keyboard focus on the same host row across re-renders.
+    // Keep keyboard focus (and the caret in a search box) on the same row, sort
+    // button or search box across re-renders.
     const focused = this.shadowRoot.activeElement;
-    const focusedHost = focused && focused.getAttribute && focused.getAttribute("data-host-id");
-    this._rows = new Map();
+    const focusKey = focused && focused.getAttribute && focused.getAttribute("data-focus");
+    const caret =
+      focused && typeof focused.selectionStart === "number"
+        ? [focused.selectionStart, focused.selectionEnd]
+        : null;
+    this._focusables = new Map();
     const stale = Boolean(this._topology && this._topology.stale && !this._error);
     const card = h("ha-card", { class: stale ? "stale-data" : null });
     if (stale) {
@@ -359,8 +466,13 @@ class DefinedNetworkingCard extends HTMLElement {
       for (const network of networks) card.append(this._renderNetwork(network));
     }
     this.shadowRoot.replaceChildren(h("style", {}, [STYLE]), card);
-    const row = focusedHost && this._rows.get(focusedHost);
-    if (row) row.focus();
+    const target = focusKey && this._focusables.get(focusKey);
+    if (target) {
+      target.focus();
+      if (caret && typeof target.setSelectionRange === "function") {
+        target.setSelectionRange(caret[0], caret[1]);
+      }
+    }
   }
 
   _renderNetwork(network) {
@@ -380,7 +492,7 @@ class DefinedNetworkingCard extends HTMLElement {
     if (attentionOnly && !hosts.length) {
       section.append(h("p", { class: "message" }, ["Nothing needs attention."]));
     } else if (this._showTable()) {
-      section.append(this._renderTable(hosts));
+      section.append(...this._renderTable(network, hosts));
     }
     return section;
   }
@@ -521,71 +633,126 @@ class DefinedNetworkingCard extends HTMLElement {
     ]);
   }
 
-  _renderTable(hosts) {
+  /** Return the search box (unless hidden) and the sortable, filtered host table. */
+  _renderTable(network, hosts) {
     const now = Date.now();
     const language = this._language();
-    const sorted = [
-      ...hosts.filter((host) => host.is_lighthouse).sort(byName),
-      ...hosts.filter((host) => !host.is_lighthouse).sort(byName),
-    ];
+    const query = this._searches.get(network.id) || "";
+    const shown = sortHosts(
+      hosts.filter((host) => matchesSearch(host, query)),
+      this._sort.key,
+      this._sort.desc,
+    );
     const body = h("tbody");
-    for (const host of sorted) {
-      const status = hostStatus(host);
-      const name = h("span", { class: "name" }, [
-        h("i", { class: `dot ${status}`, title: STATUS_LABELS[status] }),
-        host.name,
-      ]);
-      const nameCell = h("td", {}, [name]);
-      if (host.is_lighthouse) nameCell.append(h("span", { class: "chip" }, ["lighthouse"]));
-      else if (host.is_relay) nameCell.append(h("span", { class: "chip" }, ["relay"]));
-      if (host.is_blocked) nameCell.append(h("span", { class: "chip" }, ["blocked"]));
-
-      const versionCell = h("td", {}, [host.version || "—"]);
-      if (host.update_available) {
-        versionCell.append(h("span", { class: "chip update" }, ["update"]));
-      }
-      const platform = [host.platform, host.os].filter(Boolean).join(" · ");
-
-      const row = h("tr", { "data-host-id": host.id }, [
-        nameCell,
-        h(
-          "td",
-          { title: host.last_seen ? new Date(host.last_seen).toLocaleString(language) : null },
-          [relativeTime(host.last_seen, now, language)],
-        ),
-        versionCell,
-        h("td", { class: platform ? null : "muted" }, [platform || "—"]),
-      ]);
-      if (host.device_id) {
-        const path = `/config/devices/device/${encodeURIComponent(host.device_id)}`;
-        row.classList.add("device");
-        row.setAttribute("tabindex", "0");
-        row.setAttribute("role", "link");
-        row.addEventListener("click", () => navigate(path));
-        row.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            navigate(path);
-          }
-        });
-      }
-      this._rows.set(host.id, row);
-      body.append(row);
+    for (const host of shown) body.append(this._renderRow(host, now, language));
+    if (!shown.length) {
+      const text = hosts.length ? "No matching hosts" : "No hosts";
+      body.append(h("tr", {}, [h("td", { colspan: COLUMNS.length, class: "muted" }, [text])]));
     }
-    if (!sorted.length) {
-      body.append(h("tr", {}, [h("td", { colspan: 4, class: "muted" }, ["No hosts"])]));
-    }
-    return h("table", {}, [
-      h("thead", {}, [
-        h("tr", {}, [
-          h("th", {}, ["Host"]),
-          h("th", {}, ["Last connected"]),
-          h("th", {}, ["Version"]),
-          h("th", {}, ["Platform / OS"]),
-        ]),
-      ]),
-      body,
+    const table = h("table", {}, [h("thead", {}, [this._renderHeader(network)]), body]);
+    if (!this._config.show_search) return [table];
+    return [this._renderSearch(network, query, shown.length, hosts.length), table];
+  }
+
+  _renderSearch(network, query, shown, total) {
+    const input = h("input", {
+      type: "search",
+      placeholder: "Search hosts",
+      "aria-label": `Search hosts in ${network.name}`,
+      "data-focus": `search:${network.id}`,
+    });
+    input.value = query;
+    input.addEventListener("input", () => {
+      this._searches.set(network.id, input.value);
+      this._render();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !input.value) return;
+      event.preventDefault();
+      this._searches.set(network.id, "");
+      this._render();
+    });
+    this._focusables.set(`search:${network.id}`, input);
+    return h("div", { class: "search" }, [
+      input,
+      h("span", { class: "count", role: "status" }, [`${shown} of ${total} hosts`]),
     ]);
+  }
+
+  _renderHeader(network) {
+    return h(
+      "tr",
+      {},
+      COLUMNS.map(({ key, label }) => {
+        const active = this._sort.key === key;
+        const focusKey = `sort:${network.id}:${key}`;
+        const button = h("button", { type: "button", class: "sort", "data-sort": key, "data-focus": focusKey }, [
+          label,
+          h("span", { class: "arrow", "aria-hidden": "true" }, [
+            active ? (this._sort.desc ? "▼" : "▲") : "",
+          ]),
+        ]);
+        button.addEventListener("click", () => {
+          this._sort = { key, desc: active ? !this._sort.desc : false };
+          this._render();
+        });
+        this._focusables.set(focusKey, button);
+        const sort = active ? (this._sort.desc ? "descending" : "ascending") : "none";
+        return h("th", { "aria-sort": sort }, [button]);
+      }),
+    );
+  }
+
+  _renderRow(host, now, language) {
+    const status = hostStatus(host);
+    const name = h("span", { class: "name" }, [
+      h("i", { class: `dot ${status}`, title: STATUS_LABELS[status] }),
+      host.name,
+    ]);
+    const nameCell = h("td", {}, [name]);
+    if (host.is_lighthouse) nameCell.append(h("span", { class: "chip" }, ["lighthouse"]));
+    else if (host.is_relay) nameCell.append(h("span", { class: "chip" }, ["relay"]));
+    if (host.is_blocked) nameCell.append(h("span", { class: "chip" }, ["blocked"]));
+
+    const versionCell = h("td", {}, [host.version || "—"]);
+    if (host.update_available) {
+      versionCell.append(h("span", { class: "chip update" }, ["update"]));
+    }
+    // First IPv4 on top; any IPv6 addresses below it in smaller text.
+    const ipv4 = ipv4Of(host);
+    const ipv6 = (host.ip_addresses || []).filter((ip) => ip.includes(":"));
+    const ipCell = h("td", { class: ipv4 || ipv6.length ? null : "muted" }, [
+      ipv4 || (ipv6.length ? null : "—"),
+      ...ipv6.map((ip) => h("div", { class: "ip6" }, [ip])),
+    ]);
+    const platform = platformOf(host);
+
+    const row = h("tr", { "data-host-id": host.id, "data-focus": `row:${host.id}` }, [
+      nameCell,
+      h(
+        "td",
+        { title: host.last_seen ? new Date(host.last_seen).toLocaleString(language) : null },
+        [relativeTime(host.last_seen, now, language)],
+      ),
+      versionCell,
+      ipCell,
+      h("td", { class: platform ? null : "muted" }, [platform || "—"]),
+    ]);
+    if (host.device_id) {
+      const path = `/config/devices/device/${encodeURIComponent(host.device_id)}`;
+      row.classList.add("device");
+      row.setAttribute("tabindex", "0");
+      row.setAttribute("role", "link");
+      row.addEventListener("click", () => navigate(path));
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          navigate(path);
+        }
+      });
+    }
+    this._focusables.set(`row:${host.id}`, row);
+    return row;
   }
 
   _language() {
@@ -702,33 +869,30 @@ class DefinedNetworkingDashboardStrategy extends HTMLElement {
           ],
     };
 
-    const networkViews = networks.map((network) => {
-      return {
-        title: network.name,
-        path: viewPath(network.name, used),
-        type: "sections",
-        max_columns: 2,
-        sections: [
-          {
-            type: "grid",
-            cards: [heading(network), mapCard(network, { show_table: false })],
-          },
-          {
-            type: "grid",
-            cards: [
-              { type: "heading", heading: "Needs attention", heading_style: "title" },
-              // Live: the card recomputes the list on every refresh.
-              mapCard(network, { attention_only: true, show_map: false }),
-            ],
-          },
-          {
-            type: "grid",
-            column_span: 2,
-            cards: [mapCard(network, { show_map: false })],
-          },
-        ],
-      };
-    });
+    // One section spanning the whole view, so the map, the attention list and the
+    // host table stack at the same width instead of sitting side by side.
+    const full = (card) => ({ ...card, grid_options: { columns: "full" } });
+    const networkViews = networks.map((network) => ({
+      title: network.name,
+      path: viewPath(network.name, used),
+      type: "sections",
+      max_columns: 2,
+      sections: [
+        {
+          type: "grid",
+          column_span: 2,
+          cards: [
+            heading(network),
+            mapCard(network, { show_table: false }),
+            { type: "heading", heading: "Needs attention", heading_style: "title" },
+            // Live: the card recomputes the list on every refresh.
+            mapCard(network, { attention_only: true, show_map: false }),
+            { type: "heading", heading: "All hosts", heading_style: "title" },
+            mapCard(network, { show_map: false }),
+          ].map(full),
+        },
+      ],
+    }));
 
     return { title: "Defined Networking", views: [overview, ...networkViews] };
   }

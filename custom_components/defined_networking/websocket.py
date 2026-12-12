@@ -101,6 +101,7 @@ def _topology(hass: HomeAssistant, entries: list[DefinedConfigEntry]) -> dict:
                     "id": host.id,
                     "name": host.name,
                     "network_id": host.network_id,
+                    "ip_addresses": list(host.ip_addresses),
                     "is_lighthouse": host.is_lighthouse,
                     "is_relay": host.is_relay,
                     "is_blocked": host.is_blocked,

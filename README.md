@@ -118,19 +118,30 @@ show_table: false
 | `network` | all | Network name to show. |
 | `network_id` | — | Network ID to show (wins over `network`). |
 | `show_map` | `true` | Draw the map (lighthouses in the middle, hosts around them). |
-| `show_table` | `true` | List hosts with connected, last connected and version. |
+| `show_table` | `true` | List the hosts (see the columns below). |
 | `attention_only` | `false` | List only hosts that are not connected or have a client update (no map). |
+| `show_search` | `true` | Show a search box above the table. |
+| `sort` | `host` (`last_seen` with `attention_only`) | Initial sort column: `host`, `last_seen`, `version`, `ip` or `platform`. |
+| `sort_desc` | `false` | Start with a descending sort. |
 
-The card reads its data through an admin-only websocket command, so it shows the map and table to Home Assistant
-administrators only. If the Defined API cannot be reached, the card keeps the last data, greys the statuses and
+The table has the columns Host, Last connected, Version, IP address and Platform / OS. The IP address column shows
+the host's first IPv4 overlay address, with any IPv6 addresses below it in smaller text. Click a column header to
+sort by it, and click again to reverse the order. Versions sort numerically (1.9 before 1.10), IP addresses by
+their numbers, and hosts with no value sort last. The search box filters rows as you type, matching host name, IP
+addresses, version, platform and OS, and shows "N of M hosts". Press Escape to clear it. The sort and the search
+stay in place when the card refreshes each minute.
+
+The card reads its data through an admin-only websocket command, which includes every host's overlay IP addresses,
+so the card shows the map and table to Home Assistant administrators only. If the Defined API cannot be reached, the card keeps the last data, greys the statuses and
 shows "Defined Networking API unreachable — showing data from …" with the age of that data. When host names
 around the ring would overlap (in practice from about 19 hosts), the map leaves out its labels; hover a node or use
 the table for names.
 
 ## Dashboard
 
-The integration also provides a dashboard: an overview of every network plus one view per network, each with a
-live "Needs attention" list (`attention_only` card) and the full host table.
+The integration also provides a dashboard: an overview of every network plus one view per network. A network view
+stacks the map, a live "Needs attention" list (`attention_only` card) and the table of all hosts in one full-width
+column.
 
 - Home Assistant 2026.5 or later: **Settings → Dashboards → Add dashboard → Community dashboards → Defined
   Networking**.

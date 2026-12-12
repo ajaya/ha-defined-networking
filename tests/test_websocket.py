@@ -55,6 +55,7 @@ async def test_topology_payload(
         "id": "host-alpha-a",
         "name": "alpha",
         "network_id": "net-a",
+        "ip_addresses": ["100.100.0.10"],
         "is_lighthouse": False,
         "is_relay": False,
         "is_blocked": False,
