@@ -45,7 +45,7 @@ window.clearInterval = () => {};
 (0, eval)(readFileSync(process.argv[2], "utf8"));
 
 const host = (id, name, extra = {}) => ({
-  id, name, network_id: "n1", ip: null, is_lighthouse: false, is_relay: false, is_blocked: false,
+  id, name, network_id: "n1", is_lighthouse: false, is_relay: false, is_blocked: false,
   connected: true, last_seen: new Date().toISOString(), version: "1.1.0", platform: "linux",
   os: "Ubuntu", update_available: false, device_id: `d-${id}`, ...extra,
 });
@@ -135,7 +135,15 @@ assert.deepEqual(
   dashboard.views.map((view) => view.path),
   ["overview", "same", "same-2"],
 );
-assert.ok(cards.includes('"entity":"binary_sensor.c_conn"'));
+// "Needs attention" is a live card, not tiles frozen when the dashboard was built.
+assert.ok(!cards.includes('"type":"tile"'), cards);
+const attentionCards = dashboard.views[1].sections
+  .flatMap((section) => section.cards)
+  .filter((c) => c.attention_only === true);
+assert.equal(attentionCards.length, 1);
+assert.equal(attentionCards[0].type, "custom:defined-networking-card");
+assert.equal(attentionCards[0].network_id, "n1");
+assert.equal(attentionCards[0].show_map, false);
 assert.deepEqual(window.customStrategies, [
   {
     type: "defined-networking",
@@ -146,4 +154,72 @@ assert.deepEqual(window.customStrategies, [
   },
 ]);
 assert.equal(window.customCards.length, 1);
+
+const rowIds = () =>
+  all(shadow).filter((n) => n.tag === "tr" && n.attrs["data-host-id"]).map((n) => n.attrs["data-host-id"]);
+const hostsOnly = (...items) => ({ ...topology, hosts: items });
+
+// attention_only: only hosts not connected or with an update, recomputed each refresh.
+let current = hostsOnly(
+  host("ok", "ok"),
+  host("down", "down", { connected: false }),
+  host("upd", "upd", { update_available: true }),
+);
+hass.callWS = async () => current;
+const attention = new Card();
+assert.throws(() => attention.setConfig({ attention_only: "yes" }), /attention_only/);
+attention.setConfig({ network_id: "n1", attention_only: true });
+attention.connectedCallback();
+attention.hass = hass;
+await flush();
+assert.deepEqual(rowIds().sort(), ["down", "upd"]);
+assert.ok(!all(shadow).some((n) => n.tag === "svg"), "attention_only shows no map");
+current = hostsOnly(host("ok", "ok"), host("down", "down"));
+await attention._refresh();
+assert.deepEqual(rowIds(), []);
+assert.ok(all(shadow).some((n) => n.text === "Nothing needs attention."));
+
+// More than 20 ring hosts: no ring labels (tooltip and table carry the names).
+const many = Array.from({ length: 21 }, (_, i) => host(`h${i}`, `host-${i}`));
+current = hostsOnly(host("lh", "lh", { is_lighthouse: true }), ...many);
+const crowded = new Card();
+crowded.setConfig({ network_id: "n1", show_table: false });
+crowded.connectedCallback();
+crowded.hass = hass;
+await flush();
+let labels = all(shadow).filter((n) => n.tag === "text").map((n) => n.text);
+assert.ok(!labels.some((t) => t.startsWith("host-")), labels.join("|"));
+assert.ok(all(shadow).some((n) => n.tag === "title" && n.text.startsWith("host-0 ")));
+current = hostsOnly(host("lh", "lh", { is_lighthouse: true }), ...many.slice(0, 20));
+await crowded._refresh();
+labels = all(shadow).filter((n) => n.tag === "text").map((n) => n.text);
+assert.equal(labels.filter((t) => t.startsWith("host-")).length, 20);
+
+// A last_seen in the future (clock skew) reads like now, not "in N minutes".
+const future = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+current = hostsOnly(host("f", "future", { last_seen: future }));
+const skew = new Card();
+skew.setConfig({ network_id: "n1", show_map: false });
+skew.connectedCallback();
+skew.hass = hass;
+await flush();
+const cellTexts = all(shadow).filter((n) => n.tag === "td").map((n) => n.text);
+assert.ok(!cellTexts.some((t) => t.startsWith("in ")), cellTexts.join("|"));
+assert.ok(cellTexts.includes("now"), cellTexts.join("|"));
+
+// Stale topology: a banner with the age of the last good data, statuses greyed.
+const lastSuccess = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+current = { ...hostsOnly(host("s", "s")), stale: true, last_success: lastSuccess };
+await skew._refresh();
+const banner = all(shadow).find((n) => n.attrs && n.attrs.class === "banner");
+assert.ok(banner, "stale banner shown");
+assert.equal(
+  banner.text,
+  "Defined Networking API unreachable — showing data from 5 minutes ago",
+);
+assert.ok(all(shadow).find((n) => n.tag === "ha-card").attrs.class.includes("stale-data"));
+current = { ...hostsOnly(host("s", "s")), stale: false, last_success: lastSuccess };
+await skew._refresh();
+assert.ok(!all(shadow).some((n) => n.attrs && n.attrs.class === "banner"));
+
 console.log("card harness: ok");

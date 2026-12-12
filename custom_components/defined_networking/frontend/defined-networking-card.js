@@ -17,6 +17,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 // character as a fraction of the font size (generous for proportional fonts).
 const LABEL_OFFSET = 12;
 const CHAR_WIDTH = 0.62;
+// Above this many ring hosts the labels overlap; the tooltip and table name them.
+const MAX_RING_LABELS = 20;
 
 const STATUS_LABELS = {
   connected: "Connected",
@@ -38,10 +40,18 @@ function byName(a, b) {
   return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }
 
-/** Return "5 minutes ago" style text for an ISO time, or "Never". */
+/** Whether a host needs attention: not connected, or a client update is out. */
+function needsAttention(host) {
+  return !host.connected || host.update_available;
+}
+
+/**
+ * Return "5 minutes ago" style text for an ISO time, or "Never".
+ * A time ahead of now (clock skew) reads as now rather than "in N minutes".
+ */
 function relativeTime(iso, now, language) {
   if (!iso) return "Never";
-  const seconds = Math.round((Date.parse(iso) - now) / 1000);
+  const seconds = Math.min(0, Math.round((Date.parse(iso) - now) / 1000));
   const format = new Intl.RelativeTimeFormat(language || undefined, {
     numeric: "auto",
   });
@@ -126,6 +136,8 @@ const STYLE = `
   .chip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 0.8em; line-height: 1.6; background: var(--secondary-background-color); color: var(--secondary-text-color); }
   .chip.update { background: var(--warning-color); color: var(--text-primary-color); }
   .muted { color: var(--secondary-text-color); }
+  .banner { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--warning-color); color: var(--text-primary-color); }
+  .stale-data .node, .stale-data .dot, .stale-data .link { filter: grayscale(1); opacity: 0.5; }
 `;
 
 class DefinedNetworkingCard extends HTMLElement {
@@ -154,12 +166,12 @@ class DefinedNetworkingCard extends HTMLElement {
     if (config.network_id !== undefined && typeof config.network_id !== "string") {
       throw new Error("network_id must be the id of a network");
     }
-    for (const key of ["show_table", "show_map"]) {
+    for (const key of ["show_table", "show_map", "attention_only"]) {
       if (config[key] !== undefined && typeof config[key] !== "boolean") {
         throw new Error(`${key} must be true or false`);
       }
     }
-    this._config = { show_table: true, show_map: true, ...config };
+    this._config = { show_table: true, show_map: true, attention_only: false, ...config };
     this._render();
   }
 
@@ -198,8 +210,8 @@ class DefinedNetworkingCard extends HTMLElement {
     if (!networks.length) return 2;
     let size = 1;
     for (const network of networks) {
-      if (this._config.show_map) size += 6;
-      if (this._config.show_table) size += 1 + this._hostsOf(network).length / 2;
+      if (this._showMap()) size += 6;
+      if (this._showTable()) size += 1 + this._hostsOf(network).length / 2;
     }
     return Math.ceil(size);
   }
@@ -243,8 +255,21 @@ class DefinedNetworkingCard extends HTMLElement {
     return networks.filter((network) => network.name === this._config.network);
   }
 
+  /** The network's hosts; with attention_only, just those needing attention. */
   _hostsOf(network) {
-    return this._topology.hosts.filter((host) => host.network_id === network.id);
+    return this._topology.hosts.filter(
+      (host) =>
+        host.network_id === network.id && (!this._config.attention_only || needsAttention(host)),
+    );
+  }
+
+  /** attention_only is a list of hosts, so it shows the table and no map. */
+  _showMap() {
+    return this._config.show_map && !this._config.attention_only;
+  }
+
+  _showTable() {
+    return this._config.show_table || this._config.attention_only;
   }
 
   _render() {
@@ -253,7 +278,18 @@ class DefinedNetworkingCard extends HTMLElement {
     const focused = this.shadowRoot.activeElement;
     const focusedHost = focused && focused.getAttribute && focused.getAttribute("data-host-id");
     this._rows = new Map();
-    const card = h("ha-card");
+    const stale = Boolean(this._topology && this._topology.stale && !this._error);
+    const card = h("ha-card", { class: stale ? "stale-data" : null });
+    if (stale) {
+      const since = relativeTime(this._topology.last_success, Date.now(), this._language());
+      card.append(
+        h("p", { class: "banner", role: "status" }, [
+          `Defined Networking API unreachable — showing data from ${
+            this._topology.last_success ? since : "an earlier refresh"
+          }`,
+        ]),
+      );
+    }
     if (this._error) {
       card.append(h("p", { class: "error" }, [`Defined Networking: ${this._error}`]));
     } else if (!this._topology) {
@@ -277,14 +313,23 @@ class DefinedNetworkingCard extends HTMLElement {
 
   _renderNetwork(network) {
     const hosts = this._hostsOf(network);
+    const attentionOnly = this._config.attention_only;
     const section = h("section", { class: "network" }, [
       h("h2", { class: "title" }, [network.name]),
-      h("p", { class: "subtitle" }, ["Status from the Defined Networking API"]),
+      h("p", { class: "subtitle" }, [
+        attentionOnly
+          ? "Hosts not connected or with a client update"
+          : "Status from the Defined Networking API",
+      ]),
     ]);
-    if (this._config.show_map) {
+    if (this._showMap()) {
       section.append(this._renderMap(network, hosts), this._renderLegend(hosts));
     }
-    if (this._config.show_table) section.append(this._renderTable(hosts));
+    if (attentionOnly && !hosts.length) {
+      section.append(h("p", { class: "message" }, ["Nothing needs attention."]));
+    } else if (this._showTable()) {
+      section.append(this._renderTable(hosts));
+    }
     return section;
   }
 
@@ -315,8 +360,11 @@ class DefinedNetworkingCard extends HTMLElement {
     const others = hosts.filter((host) => !host.is_lighthouse).sort(byName);
     const fontSize = others.length > 16 ? 8 : 10;
     const maxLabel = others.length > 16 ? 12 : 16;
+    const ringLabels = others.length <= MAX_RING_LABELS;
     // Widen the view so the longest label at 3 or 9 o'clock fits on either side.
-    const longest = Math.max(0, ...others.map((host) => shorten(host.name, maxLabel).length));
+    const longest = ringLabels
+      ? Math.max(0, ...others.map((host) => shorten(host.name, maxLabel).length))
+      : 0;
     const extent = Math.max(
       centre,
       Math.ceil(ring + LABEL_OFFSET + longest * fontSize * CHAR_WIDTH + 4),
@@ -364,14 +412,16 @@ class DefinedNetworkingCard extends HTMLElement {
       const anchor = Math.abs(cos) < 0.3 ? "middle" : cos > 0 ? "start" : "end";
       const labelX = centre + (ring + LABEL_OFFSET) * cos;
       const labelY = centre + (ring + LABEL_OFFSET) * Math.sin(angle) + fontSize / 3;
-      nodes.append(
-        this._node(host, x, y, 7),
-        s(
-          "text",
-          { x: labelX, y: labelY, "text-anchor": anchor, "font-size": fontSize },
-          [shorten(host.name, maxLabel)],
-        ),
-      );
+      nodes.append(this._node(host, x, y, 7));
+      if (ringLabels) {
+        nodes.append(
+          s(
+            "text",
+            { x: labelX, y: labelY, "text-anchor": anchor, "font-size": fontSize },
+            [shorten(host.name, maxLabel)],
+          ),
+        );
+      }
     });
 
     for (const hub of hubs) {
@@ -589,19 +639,6 @@ class DefinedNetworkingDashboardStrategy extends HTMLElement {
     };
 
     const networkViews = networks.map((network) => {
-      const attention = topology.hosts
-        .filter(
-          (host) =>
-            host.network_id === network.id && (!host.connected || host.update_available),
-        )
-        .sort(byName)
-        .map((host) => {
-          const key = host.connected ? "update_available" : "connected";
-          const entity = entityOf(host.device_id, key) || entityOf(host.device_id, "connected");
-          return entity ? { type: "tile", entity, name: host.name } : null;
-        })
-        .filter(Boolean);
-
       return {
         title: network.name,
         path: viewPath(network.name, used),
@@ -616,9 +653,8 @@ class DefinedNetworkingDashboardStrategy extends HTMLElement {
             type: "grid",
             cards: [
               { type: "heading", heading: "Needs attention", heading_style: "title" },
-              attention.length
-                ? { type: "grid", columns: 2, square: false, cards: attention }
-                : { type: "heading", heading: "Nothing needs attention.", heading_style: "subtitle" },
+              // Live: the card recomputes the list on every refresh.
+              mapCard(network, { attention_only: true, show_map: false }),
             ],
           },
           {
