@@ -1,0 +1,19 @@
+{
+  "data": {
+    "actor": {
+      "id": "apikey-test",
+      "name": "Home Assistant",
+      "organizationID": "org-test",
+      "createdAt": "2026-12-01T00:00:00Z",
+      "createdByUserID": "user-test"
+    },
+    "actorType": "apiKey",
+    "organization": {
+      "id": "org-test",
+      "name": "Test Org",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "plan": "free",
+      "featureFlags": {}
+    }
+  }
+}

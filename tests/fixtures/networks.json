@@ -1,0 +1,26 @@
+{
+  "data": [
+    {
+      "id": "net-a",
+      "name": "Network A",
+      "cidrs": ["100.100.0.0/22"],
+      "organizationID": "org-test",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "lighthousesAsRelays": true
+    },
+    {
+      "id": "net-b",
+      "name": "Network B",
+      "cidrs": ["100.101.0.0/24"],
+      "organizationID": "org-test",
+      "createdAt": "2026-01-02T00:00:00Z",
+      "lighthousesAsRelays": true
+    }
+  ],
+  "metadata": {
+    "hasNextPage": false,
+    "hasPrevPage": false,
+    "nextCursor": null,
+    "prevCursor": null
+  }
+}

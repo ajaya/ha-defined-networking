@@ -1,0 +1,15 @@
+{
+  "domain": "defined_networking",
+  "name": "Defined Networking",
+  "after_dependencies": ["lovelace"],
+  "codeowners": ["@ajaya"],
+  "config_flow": true,
+  "dependencies": ["http", "websocket_api"],
+  "documentation": "https://github.com/ajaya/ha-defined-networking",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/ajaya/ha-defined-networking/issues",
+  "loggers": ["custom_components.defined_networking"],
+  "requirements": [],
+  "version": "0.1.0"
+}

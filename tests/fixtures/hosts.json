@@ -1,0 +1,206 @@
+{
+  "data": [
+    {
+      "id": "host-lighthouse-a",
+      "organizationID": "org-test",
+      "networkID": "net-a",
+      "roleID": "role-lighthouse",
+      "endpointOIDCUserID": null,
+      "name": "lighthouse-a",
+      "ipAddresses": [
+        "100.100.0.1"
+      ],
+      "staticAddresses": [],
+      "listenPort": 4242,
+      "isLighthouse": true,
+      "isRelay": true,
+      "isBlocked": false,
+      "ephemeral": false,
+      "createdAt": "2026-06-01T00:00:00Z",
+      "modifiedAt": "2026-06-01T00:00:00Z",
+      "tags": [],
+      "configOverrides": [],
+      "metadata": {
+        "lastSeenAt": "2026-12-12T20:29:45Z",
+        "version": "1.1.0",
+        "platform": "linux",
+        "os": "Ubuntu 24.04",
+        "updateAvailable": false
+      }
+    },
+    {
+      "id": "host-alpha-a",
+      "organizationID": "org-test",
+      "networkID": "net-a",
+      "roleID": null,
+      "endpointOIDCUserID": null,
+      "name": "alpha",
+      "ipAddresses": [
+        "100.100.0.10"
+      ],
+      "staticAddresses": [],
+      "listenPort": 0,
+      "isLighthouse": false,
+      "isRelay": false,
+      "isBlocked": false,
+      "ephemeral": false,
+      "createdAt": "2026-06-01T00:00:00Z",
+      "modifiedAt": "2026-06-01T00:00:00Z",
+      "tags": [],
+      "configOverrides": [],
+      "metadata": {
+        "lastSeenAt": "2026-12-12T20:29:00Z",
+        "version": "1.1.0",
+        "platform": "darwin",
+        "os": "macOS 27.2",
+        "updateAvailable": false
+      }
+    },
+    {
+      "id": "host-never",
+      "organizationID": "org-test",
+      "networkID": "net-a",
+      "roleID": null,
+      "endpointOIDCUserID": null,
+      "name": "never",
+      "ipAddresses": [
+        "100.100.0.11"
+      ],
+      "staticAddresses": [],
+      "listenPort": 0,
+      "isLighthouse": false,
+      "isRelay": false,
+      "isBlocked": false,
+      "ephemeral": false,
+      "createdAt": "2026-06-01T00:00:00Z",
+      "modifiedAt": "2026-06-01T00:00:00Z",
+      "tags": [],
+      "configOverrides": [],
+      "metadata": {
+        "lastSeenAt": null,
+        "version": null,
+        "platform": null,
+        "os": null,
+        "updateAvailable": false
+      }
+    },
+    {
+      "id": "host-old",
+      "organizationID": "org-test",
+      "networkID": "net-a",
+      "roleID": null,
+      "endpointOIDCUserID": null,
+      "name": "old",
+      "ipAddresses": [
+        "100.100.0.12"
+      ],
+      "staticAddresses": [],
+      "listenPort": 0,
+      "isLighthouse": false,
+      "isRelay": false,
+      "isBlocked": false,
+      "ephemeral": false,
+      "createdAt": "2026-06-01T00:00:00Z",
+      "modifiedAt": "2026-06-01T00:00:00Z",
+      "tags": [],
+      "configOverrides": [],
+      "metadata": {
+        "lastSeenAt": "2026-12-09T20:30:00Z",
+        "version": "0.9.0",
+        "platform": "linux",
+        "os": "Ubuntu 24.04",
+        "updateAvailable": true
+      }
+    },
+    {
+      "id": "host-blocked",
+      "organizationID": "org-test",
+      "networkID": "net-a",
+      "roleID": null,
+      "endpointOIDCUserID": null,
+      "name": "blocked",
+      "ipAddresses": [
+        "100.100.0.13"
+      ],
+      "staticAddresses": [],
+      "listenPort": 0,
+      "isLighthouse": false,
+      "isRelay": false,
+      "isBlocked": true,
+      "ephemeral": false,
+      "createdAt": "2026-06-01T00:00:00Z",
+      "modifiedAt": "2026-06-01T00:00:00Z",
+      "tags": [],
+      "configOverrides": [],
+      "metadata": {
+        "lastSeenAt": "2026-12-12T20:30:00Z",
+        "version": "1.1.0",
+        "platform": "linux",
+        "os": "Ubuntu 24.04",
+        "updateAvailable": false
+      }
+    },
+    {
+      "id": "host-lighthouse-b",
+      "organizationID": "org-test",
+      "networkID": "net-b",
+      "roleID": "role-lighthouse",
+      "endpointOIDCUserID": null,
+      "name": "lighthouse-b",
+      "ipAddresses": [
+        "100.101.0.1"
+      ],
+      "staticAddresses": [],
+      "listenPort": 4242,
+      "isLighthouse": true,
+      "isRelay": true,
+      "isBlocked": false,
+      "ephemeral": false,
+      "createdAt": "2026-06-01T00:00:00Z",
+      "modifiedAt": "2026-06-01T00:00:00Z",
+      "tags": [],
+      "configOverrides": [],
+      "metadata": {
+        "lastSeenAt": "2026-12-12T20:29:45Z",
+        "version": "1.1.0",
+        "platform": "linux",
+        "os": "Ubuntu 24.04",
+        "updateAvailable": false
+      }
+    },
+    {
+      "id": "host-alpha-b",
+      "organizationID": "org-test",
+      "networkID": "net-b",
+      "roleID": null,
+      "endpointOIDCUserID": null,
+      "name": "alpha",
+      "ipAddresses": [
+        "100.101.0.10"
+      ],
+      "staticAddresses": [],
+      "listenPort": 0,
+      "isLighthouse": false,
+      "isRelay": false,
+      "isBlocked": false,
+      "ephemeral": false,
+      "createdAt": "2026-06-01T00:00:00Z",
+      "modifiedAt": "2026-06-01T00:00:00Z",
+      "tags": [],
+      "configOverrides": [],
+      "metadata": {
+        "lastSeenAt": "2026-12-12T20:29:30Z",
+        "version": "1.1.0",
+        "platform": "linux",
+        "os": "Ubuntu 24.04",
+        "updateAvailable": false
+      }
+    }
+  ],
+  "metadata": {
+    "hasNextPage": false,
+    "hasPrevPage": false,
+    "nextCursor": null,
+    "prevCursor": null
+  }
+}
