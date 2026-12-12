@@ -331,3 +331,126 @@ async def test_only_get_requests(
     assert len(snapshot.hosts) == 7
     assert aioclient_mock.call_count == 3
     assert {method.lower() for method, *_ in aioclient_mock.mock_calls} == {"get"}
+
+
+def _page(data: Any, metadata: Any) -> dict[str, Any]:
+    return {"data": data, "metadata": metadata}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _page({"id": "x"}, {"hasNextPage": False}),
+        _page(None, {"hasNextPage": False}),
+        _page([], {"hasNextPage": "false"}),
+        _page([], {"hasNextPage": 1}),
+        _page([], {"hasNextPage": True, "nextCursor": 5}),
+        _page([], ["hasNextPage"]),
+        _page([], "metadata"),
+    ],
+    ids=[
+        "data-dict",
+        "data-null",
+        "has-next-str",
+        "has-next-int",
+        "cursor-int",
+        "metadata-list",
+        "metadata-str",
+    ],
+)
+async def test_malformed_page_raises_api_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, body: dict[str, Any]
+) -> None:
+    """A page whose data or metadata has the wrong shape raises DefinedApiError."""
+    aioclient_mock.get(HOSTS_URL, json=body)
+
+    with pytest.raises(DefinedApiError):
+        await _client(hass).hosts()
+
+
+async def test_page_without_metadata_is_last_page(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, api_hosts: dict[str, Any]
+) -> None:
+    """A null metadata object means there is no further page."""
+    aioclient_mock.get(HOSTS_URL, json=_page(api_hosts["data"][:1], None))
+
+    hosts = await _client(hass).hosts()
+
+    assert list(hosts) == [api_hosts["data"][0]["id"]]
+
+
+async def test_timestamp_normalized_to_utc(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, api_hosts: dict[str, Any]
+) -> None:
+    """A lastSeenAt with a non-UTC offset is converted to UTC."""
+    item = copy.deepcopy(api_hosts["data"][0])
+    item["metadata"]["lastSeenAt"] = "2026-12-12T21:29:00+01:00"
+    aioclient_mock.get(HOSTS_URL, json=_hosts_body(item))
+
+    host = (await _client(hass).hosts())[item["id"]]
+
+    assert host.last_seen == datetime(2026, 12, 12, 20, 29, tzinfo=UTC)
+    assert host.last_seen.tzinfo is UTC
+
+
+def _set_meta(key: str, value: Any) -> Any:
+    def corrupt(item: dict[str, Any]) -> None:
+        item["metadata"][key] = value
+
+    corrupt.__name__ = f"meta_{key}_{value!r}"
+    return corrupt
+
+
+def _set(key: str, value: Any) -> Any:
+    def corrupt(item: dict[str, Any]) -> None:
+        item[key] = value
+
+    corrupt.__name__ = f"{key}_{value!r}"
+    return corrupt
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        _set_meta("lastSeenAt", "2026-12-12T20:29:00"),
+        _set_meta("lastSeenAt", 1765571340),
+        _set_meta("updateAvailable", "false"),
+        _set_meta("updateAvailable", 1),
+        _set("metadata", "none"),
+        _set("isLighthouse", "true"),
+        _set("isLighthouse", None),
+        _set("isRelay", 0),
+        _set("isBlocked", "no"),
+        _set("ipAddresses", "100.100.0.10"),
+        _set("ipAddresses", [1]),
+        _set("ipAddresses", None),
+    ],
+    ids=lambda corrupt: corrupt.__name__,
+)
+async def test_wrong_host_field_types_raise_api_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    api_hosts: dict[str, Any],
+    corrupt: Any,
+) -> None:
+    """Host fields of the wrong type raise DefinedApiError instead of coercing."""
+    item = copy.deepcopy(api_hosts["data"][0])
+    corrupt(item)
+    aioclient_mock.get(HOSTS_URL, json=_hosts_body(item))
+
+    with pytest.raises(DefinedApiError, match="Unexpected API response"):
+        await _client(hass).hosts()
+
+
+@pytest.mark.parametrize("cidrs", ["100.100.0.0/22", [22], None])
+async def test_wrong_network_cidrs_raise_api_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, cidrs: Any
+) -> None:
+    """Network cidrs must be a list of strings."""
+    body = _page(
+        [{"id": "net-a", "name": "Network A", "cidrs": cidrs}], {"hasNextPage": False}
+    )
+    aioclient_mock.get(NETWORKS_URL, json=body)
+
+    with pytest.raises(DefinedApiError, match="Unexpected API response"):
+        await _client(hass).networks()

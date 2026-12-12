@@ -54,7 +54,7 @@ class DefinedClient:
         with _parsing():
             return {
                 item["id"]: Network(
-                    id=item["id"], name=item["name"], cidrs=tuple(item["cidrs"])
+                    id=item["id"], name=item["name"], cidrs=_strings(item["cidrs"])
                 )
                 for item in await self._get_all("/v2/networks")
             }
@@ -81,12 +81,21 @@ class DefinedClient:
         seen: set[str] = set()
         while True:
             body = await self._get(path, params)
-            items.extend(body["data"])
-            metadata = body["metadata"]
+            data = body["data"]
+            if not isinstance(data, list):
+                raise DefinedApiError(f"GET {path} returned a malformed page")
+            items.extend(data)
+            metadata = body.get("metadata")
+            if metadata is None:
+                return items
+            if not isinstance(metadata, dict) or not isinstance(
+                metadata.get("hasNextPage"), bool
+            ):
+                raise DefinedApiError(f"GET {path} returned a malformed page")
             if not metadata["hasNextPage"]:
                 return items
-            cursor = metadata["nextCursor"]
-            if not cursor or cursor in seen:
+            cursor = metadata.get("nextCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
                 raise DefinedApiError(f"GET {path} returned a bad page cursor")
             seen.add(cursor)
             params = {"pageSize": PAGE_SIZE, "cursor": cursor}
@@ -142,19 +151,48 @@ def _parsing() -> Iterator[None]:
 
 def _host(item: dict[str, Any]) -> Host:
     """Build a Host from an API host object; every metadata field is nullable."""
-    meta = item.get("metadata") or {}
+    meta = item.get("metadata")
+    if meta is None:
+        meta = {}
+    if not isinstance(meta, dict):
+        raise TypeError("host metadata is not an object")
     last_seen = meta.get("lastSeenAt")
+    update_available = meta.get("updateAvailable")
+    if update_available is None:
+        update_available = False
     return Host(
         id=item["id"],
         name=item["name"],
         network_id=item["networkID"],
-        ip_addresses=tuple(item["ipAddresses"]),
-        is_lighthouse=item["isLighthouse"],
-        is_relay=item["isRelay"],
-        is_blocked=item["isBlocked"],
-        last_seen=datetime.fromisoformat(last_seen) if last_seen else None,
+        ip_addresses=_strings(item["ipAddresses"]),
+        is_lighthouse=_bool(item["isLighthouse"]),
+        is_relay=_bool(item["isRelay"]),
+        is_blocked=_bool(item["isBlocked"]),
+        last_seen=_timestamp(last_seen) if last_seen else None,
         version=meta.get("version"),
         platform=meta.get("platform"),
         os=meta.get("os"),
-        update_available=bool(meta.get("updateAvailable")),
+        update_available=_bool(update_available),
     )
+
+
+def _bool(value: Any) -> bool:
+    """Return value if it is a JSON boolean."""
+    if not isinstance(value, bool):
+        raise TypeError(f"expected a boolean, got {type(value).__name__}")
+    return value
+
+
+def _strings(value: Any) -> tuple[str, ...]:
+    """Return a JSON list of strings as a tuple."""
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise TypeError("expected a list of strings")
+    return tuple(value)
+
+
+def _timestamp(value: Any) -> datetime:
+    """Parse an ISO 8601 timestamp with a timezone and return it in UTC."""
+    when = datetime.fromisoformat(value)
+    if when.tzinfo is None:
+        raise ValueError("timestamp has no timezone")
+    return when.astimezone(UTC)
