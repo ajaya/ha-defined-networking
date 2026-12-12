@@ -2,38 +2,168 @@
 
 # Defined Networking for Home Assistant
 
-A read-only Home Assistant integration that monitors the hosts in a
-[Defined Networking](https://www.defined.net) (managed Nebula) organization: when each host last
-connected, its client version, whether an update is available, and whether it is connected.
+A read-only Home Assistant integration for [Defined Networking](https://www.defined.net) (managed Nebula). It
+shows every host in your organization: whether it is connected, when it last connected, its client version and
+whether an update is available. It also adds a network-map card and a ready-made dashboard.
 
-> Work in progress (0.1.0). Setup, entities and the network-map card arrive in later releases.
+## Installation
 
-## Installation (HACS)
+### HACS (custom repository)
 
-1. In HACS, open the menu, choose **Custom repositories**, and add
-   `https://github.com/ajaya/ha-defined-networking` with category **Integration**.
-2. Install **Defined Networking** and restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration → Defined Networking**.
+1. In HACS, open the menu (⋮), choose **Custom repositories**, and add
+   `https://github.com/ajaya/ha-defined-networking` with type **Integration**.
+2. Search for **Defined Networking**, install it and restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → Defined Networking** and enter your API key.
+
+### Manual
+
+1. Copy `custom_components/defined_networking` from this repository (or a release) into the
+   `custom_components` folder of your Home Assistant configuration directory.
+2. Restart Home Assistant.
+3. Add the integration as in step 3 above.
+
+To upgrade manually, replace the folder and restart.
 
 ## API key
 
-Create an API key in the Defined Networking admin panel with only these scopes:
+In [admin.defined.net](https://admin.defined.net) go to **Settings → API keys**, create a key, and give it only
+these read-only scopes:
 
 - `hosts:list`
+- `hosts:read`
 - `networks:list`
 
-The integration only ever sends `GET` requests to `https://api.defined.net`.
+Add one config entry per Defined organization. If a key is revoked, Home Assistant asks you to re-authenticate;
+**Reconfigure** on the entry replaces the key (it must belong to the same organization).
+
+## Options
+
+**Settings → Devices & services → Defined Networking → Configure**:
+
+| Option | Default | Meaning |
+|---|---|---|
+| Stale after (minutes) | 5 (2–60) | A host is connected if it checked in within this many minutes. |
+| Networks | all | Only show hosts in these networks. Empty means every network. |
+
+## Devices and entities
+
+Each network becomes a service device, and each host a device linked to its network. Host devices show the
+client platform and OS as the model and the client version as the firmware; **Visit** opens the host in the
+Defined admin panel. Host names may repeat across networks; devices are keyed by host ID, so that is fine.
+
+Host entities:
+
+| Entity | Type | Notes |
+|---|---|---|
+| Connected | binary sensor (connectivity) | See below. |
+| Last connected | sensor (timestamp) | `metadata.lastSeenAt`; unknown until the host first checks in. |
+| Client version | sensor | The dnclient version. |
+| Update available | binary sensor (update) | Defined reports a newer client. |
+| Blocked | binary sensor (problem), diagnostic | The host is blocked in Defined. |
+| IP address | sensor, diagnostic, disabled by default | The host's Nebula IP. |
+
+Network entities:
+
+| Entity | Type |
+|---|---|
+| Hosts | sensor (count) |
+| Hosts connected | sensor (count) |
+| Updates available | sensor (count) |
+
+Data refreshes every minute.
+
+### What "connected" means
+
+A host is **connected** when it checked in with Defined Networking within *Stale after* minutes and is not
+blocked. It comes from the host's `metadata.lastSeenAt` in the Defined API. Home Assistant does not ping or probe
+hosts; all status comes from the API, so "connected" means "the client is talking to Defined", not "reachable from
+Home Assistant".
+
+## Network-map card
+
+The card is served by the integration at `/defined_networking/defined-networking-card.js`. In storage-mode
+dashboards (the default) it is added to the dashboard resources automatically. If your dashboards are in YAML
+mode, add it yourself:
+
+```yaml
+lovelace:
+  resources:
+    - url: /defined_networking/defined-networking-card.js
+      type: module
+```
+
+Every network, map and table:
+
+```yaml
+type: custom:defined-networking-card
+```
+
+One network by name, map only:
+
+```yaml
+type: custom:defined-networking-card
+network: Home
+show_table: false
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `network` | all | Network name to show. |
+| `network_id` | — | Network ID to show (wins over `network`). |
+| `show_map` | `true` | Draw the map (lighthouses in the middle, hosts around them). |
+| `show_table` | `true` | List hosts with connected, last connected and version. |
+
+## Dashboard
+
+The integration also provides a dashboard: an overview of every network plus one view per network.
+
+- Home Assistant 2026.5 or later: **Settings → Dashboards → Add dashboard → Community dashboards → Defined
+  Networking**.
+- Older versions: create a dashboard, open the raw configuration editor and use:
+
+  ```yaml
+  strategy:
+    type: custom:defined-networking
+  ```
+
+## Data and privacy
+
+- The integration only sends `GET` requests to `https://api.defined.net`. It never changes anything in Defined.
+- The API key is stored in the config entry in Home Assistant's `.storage`, like other integrations' keys.
+- Diagnostics redact the key, host and network names, IP addresses and the organization.
+
+## Troubleshooting
+
+- **"Invalid authentication" when adding:** check the key and its scopes, and that it has not expired.
+- **Hosts show disconnected but work:** raise *Stale after*; the client checks in about once a minute.
+- **"Custom element doesn't exist: defined-networking-card":** reload the browser (clear the cache on mobile
+  apps). In YAML mode, add the resource above.
+- **Logs:** add to `configuration.yaml`:
+
+  ```yaml
+  logger:
+    logs:
+      custom_components.defined_networking: debug
+  ```
+
+## Removal
+
+1. **Settings → Devices & services → Defined Networking → ⋮ → Delete** for each entry.
+2. Remove the integration in HACS (or delete `custom_components/defined_networking`) and restart.
+3. In storage-mode dashboards, remove the `/defined_networking/defined-networking-card.js` resource under
+   **Settings → Dashboards → ⋮ → Resources** if you no longer want it.
+4. Delete the API key in admin.defined.net.
 
 ## Development
 
 ```bash
 uv venv -p 3.14 .venv
 uv pip install -p .venv -r requirements_test.txt
-.venv/bin/ruff check .
-.venv/bin/pytest
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/pytest -W error -q --cov=custom_components.defined_networking --cov-fail-under=90
 ```
 
-`scripts/make_brand.py` regenerates the generic brand images in
+The card test needs Node.js. `scripts/make_brand.py` regenerates the generic brand images in
 `custom_components/defined_networking/brand/`.
 
 ## Licence
